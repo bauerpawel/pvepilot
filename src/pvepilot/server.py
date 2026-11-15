@@ -88,6 +88,8 @@ def _register_health(mcp: MCPServer) -> None:
 
 
 def _origin(settings: Settings) -> str:
+    if settings.public_url is not None:
+        return settings.public_url
     return f"http://{_public_host(settings.mcp_host)}:{settings.mcp_port}"
 
 

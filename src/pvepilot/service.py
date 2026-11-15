@@ -13,7 +13,10 @@ from pvepilot.redact import redact_guest_config
 
 _NODE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?$")
 _SNAP = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
-_RESOURCE_TYPES = frozenset({"vm", "storage", "node", "sdn"})
+_RESOURCE_TYPES = frozenset({"vm", "storage", "node", "network", "sdn"})
+# Proxmox VE 9 lists SDN zones as type "network", rejects the filter type=network, and returns
+# no rows for type=sdn. Both names are filtered here from the unfiltered resource list.
+_SDN_TYPES = frozenset({"network", "sdn"})
 _GUEST_TYPES = frozenset({"qemu", "lxc"})
 _POWER_ACTIONS = frozenset({"start", "shutdown", "stop", "reboot"})
 _VMID_MAX = 999_999_999
@@ -47,6 +50,8 @@ _RESOURCE_FIELDS = (
     "avail",
     "total",
     "sdn",
+    "network",
+    "network-type",
 )
 _TASK_FIELDS = ("upid", "node", "type", "id", "user", "status", "starttime", "endtime", "pid")
 _GUEST_STATUS_FIELDS = (
@@ -107,8 +112,12 @@ class ProxmoxService:
     async def list_resources(self, resource_type: str | None, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         if resource_type is not None and resource_type not in _RESOURCE_TYPES:
-            raise ToolError("type must be vm, storage, node, or sdn")
-        data = await self._read(runtime, runtime.read.cluster_resources(resource_type))
+            raise ToolError("type must be vm, storage, node, network, or sdn")
+        if resource_type in _SDN_TYPES:
+            rows = _as_list(await self._read(runtime, runtime.read.cluster_resources()))
+            data: Any = [item for item in rows if isinstance(item, dict) and item.get("type") in _SDN_TYPES]
+        else:
+            data = await self._read(runtime, runtime.read.cluster_resources(resource_type))
         return {"server": runtime.config.name, "resources": _project(data, _RESOURCE_FIELDS)}
 
     async def get_cluster_status(self, server: str | None) -> dict[str, Any]:
@@ -193,8 +202,18 @@ class ProxmoxService:
     ) -> dict[str, Any]:
         runtime = self._resolve(server)
         guest = await self._guest(runtime, vmid, node, kind)
-        data = await self._read(runtime, runtime.read.guest_snapshots(guest["node"], guest["type"], guest["vmid"]))
-        return {**guest, "snapshots": _project(data, _SNAPSHOT_FIELDS)}
+        data = _as_list(
+            await self._read(runtime, runtime.read.guest_snapshots(guest["node"], guest["type"], guest["vmid"]))
+        )
+        # Proxmox appends a pseudo-snapshot named "current" ("You are here!") for the live state.
+        # It is not a snapshot; its parent says which snapshot the live state descends from.
+        current = next((item for item in data if isinstance(item, dict) and item.get("name") == "current"), None)
+        snapshots = [item for item in data if item is not current]
+        return {
+            **guest,
+            "snapshots": _project(snapshots, _SNAPSHOT_FIELDS),
+            "current_parent": current.get("parent") if current is not None else None,
+        }
 
     async def guest_power(
         self,

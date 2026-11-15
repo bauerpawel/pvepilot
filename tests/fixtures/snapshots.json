@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "name": "before-upgrade",
+      "description": "",
+      "snaptime": 1762000000,
+      "vmstate": 0
+    },
+    {
+      "name": "after-upgrade",
+      "description": "kernel 6.14",
+      "snaptime": 1762100000,
+      "vmstate": 1,
+      "parent": "before-upgrade"
+    },
+    {
+      "name": "current",
+      "description": "You are here!",
+      "digest": "dec6f481af1174c510b8b498ca0a44c18b15020a",
+      "running": 1,
+      "parent": "after-upgrade"
+    }
+  ]
+}

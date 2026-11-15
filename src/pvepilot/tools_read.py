@@ -72,9 +72,12 @@ def register_read_tools(mcp: MCPServer, service: ProxmoxService) -> None:
     @mcp.tool(annotations=_READ)
     async def list_resources(
         server: ServerName = None,
-        type: Annotated[str | None, Field(description="Optional filter: vm, storage, node, or sdn.")] = None,
+        type: Annotated[
+            str | None,
+            Field(description="Optional filter: vm, storage, node, or network (SDN zones; sdn means the same)."),
+        ] = None,
     ) -> dict[str, Any]:
-        """List cluster resources. QEMU and LXC guests use type vm."""
+        """List cluster resources. QEMU and LXC guests use type vm. SDN zones have type network."""
 
         return await service.list_resources(type, server)
 
@@ -120,7 +123,11 @@ def register_read_tools(mcp: MCPServer, service: ProxmoxService) -> None:
         kind: OptionalKind = None,
         server: ServerName = None,
     ) -> dict[str, Any]:
-        """List snapshots of one QEMU or LXC guest."""
+        """List snapshots of one QEMU or LXC guest.
+
+        The live state is not a snapshot and is not listed. current_parent names the snapshot
+        the live state descends from, or is null when the guest has no snapshots.
+        """
 
         return await service.list_snapshots(vmid, node, kind, server)
 

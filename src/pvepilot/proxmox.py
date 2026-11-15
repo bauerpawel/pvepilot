@@ -194,5 +194,15 @@ def _invoke(fn: Callable[[], Any]) -> Any:
 
 
 def _api_error(exc: ResourceException) -> str:
+    """Status code, status text, and the Proxmox message. The response body is left out.
+
+    The https backend stores the HTTP reason phrase in `content`; Proxmox writes its error
+    message there (for example "hostname lookup 'x' failed"). `errors` comes from the body
+    and can echo request parameters, so it is not included.
+    """
+
     message = f"Proxmox API {exc.status_code} {exc.status_message}".strip()
+    reason = str(exc.content or "").strip()
+    if reason and reason != exc.status_message:
+        message = f"{message}: {reason}"
     return _SECRET_HEADER.sub(r"\1***", message)
