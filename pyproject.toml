@@ -1,0 +1,54 @@
+[project]
+name = "pvepilot"
+version = "0.1.0"
+description = "MCP server for Proxmox VE"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "mcp>=2.3.0,<2.4",
+    "proxmoxer>=2.3.0,<2.4",
+    "requests>=2.32",
+]
+
+[project.scripts]
+pvepilot = "pvepilot.cli:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pvepilot", "tests"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.13"
+packages = ["pvepilot"]
+strict = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["proxmoxer", "proxmoxer.*", "mcp", "mcp.*"]
+ignore_missing_imports = true

@@ -1,0 +1,72 @@
+name: Release
+
+# Draft. Nothing in this workflow publishes on push or on a tag.
+# A dispatch with publish=true still does nothing until the repository
+# variable PVEPILOT_RELEASE_ENABLED is the string true. Do not set that
+# until the PyPI trusted publisher and GHCR package are ready.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the image to GHCR and the package to PyPI"
+        type: boolean
+        default: false
+      version:
+        description: "Release version, for example 0.1.0. Must match pyproject.toml."
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  publish:
+    if: ${{ inputs.publish && vars.PVEPILOT_RELEASE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version matches the tree
+        run: |
+          python3 - << 'PY'
+          import pathlib, tomllib, os
+          version = os.environ["RELEASE_VERSION"]
+          project = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          if project != version:
+              raise SystemExit(f"pyproject.toml version {project} != {version}")
+          PY
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.13"
+
+      - name: Build and publish the Python package
+        run: |
+          uv build
+          uv publish
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/bauerpawel/pvepilot:${{ inputs.version }}
+            ghcr.io/bauerpawel/pvepilot:latest
+
+  draft:
+    if: ${{ !(inputs.publish && vars.PVEPILOT_RELEASE_ENABLED == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Do not publish
+        run: echo "Release workflow is a draft. Nothing was published to GHCR or PyPI."

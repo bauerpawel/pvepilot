@@ -1,0 +1,15 @@
+# Publish the MCP port on the host loopback only. The process inside the
+# container listens on 0.0.0.0 because the image sets MCP_HOST. Do not put
+# MCP_HOST=127.0.0.1 in the env file or the published port will not connect.
+services:
+  pvepilot:
+    image: ghcr.io/bauerpawel/pvepilot:0.1.0
+    build: .
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Mount the cluster CA when the node certificate is not publicly trusted.
+    # Copy it out of band: scp root@pve:/etc/pve/pve-root-ca.pem ./pve-root-ca.pem
+    # volumes:
+    #   - ./pve-root-ca.pem:/etc/pvepilot/pve-root-ca.pem:ro
+    restart: unless-stopped
