@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_server_json_is_streamable_http_and_named_for_the_registry() -> None:
+    document = json.loads((ROOT / "server.json").read_text())
+    assert document["name"] == "io.github.bauerpawel/pvepilot"
+    assert document["version"] == "0.1.0"
+    assert len(document["description"]) <= 100
+    assert "remotes" not in document
+    transports = [package["transport"]["type"] for package in document["packages"]]
+    assert transports == ["streamable-http", "streamable-http"]
+    assert "stdio" not in json.dumps(document)
+    oci = document["packages"][0]
+    pypi = document["packages"][1]
+    assert oci["registryType"] == "oci"
+    assert oci["identifier"] == "ghcr.io/bauerpawel/pvepilot:0.1.0"
+    assert "version" not in oci
+    assert pypi["registryType"] == "pypi"
+    assert pypi["identifier"] == "pvepilot"
+    assert pypi["version"] == "0.1.0"
+    assert pypi["runtimeHint"] == "uvx"
+
+
+def test_readme_and_image_carry_the_registry_name() -> None:
+    readme = (ROOT / "README.md").read_text()
+    dockerfile = (ROOT / "deploy" / "Dockerfile").read_text()
+    example = (ROOT / "deploy" / "pvepilot.env.example").read_text()
+    root_example = (ROOT / ".env.example").read_text()
+    assert "mcp-name: io.github.bauerpawel/pvepilot" in readme
+    assert "MCP_ALLOWED_HOSTS" in readme
+    assert "MCP_ALLOWED_ORIGINS" in readme
+    assert "MCPGuestControl" in readme
+    assert 'io.modelcontextprotocol.server.name="io.github.bauerpawel/pvepilot"' in dockerfile
+    assert "debian:13-slim" in dockerfile
+    assert "USER pvepilot" in dockerfile
+    assert "HEALTHCHECK" in dockerfile
+    assert "/opt/pvepilot/venv" in dockerfile
+    assert "MCP_ALLOWED_HOSTS" in example
+    assert "MCP_ALLOWED_ORIGINS" in example
+    assert example == root_example
+
+
+def test_release_workflow_publishes_on_tags_and_not_on_pull_requests() -> None:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    assert 'tags: ["v*.*.*"]' in workflow
+    assert "pull_request:" not in workflow
+    assert "PVEPILOT_REGISTRY_PUBLISH" in workflow
+    assert "uv publish" in workflow
+    assert "linux/amd64,linux/arm64" in workflow
+    assert "ghcr.io" in workflow

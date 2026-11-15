@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "vmid": 100,
+      "type": "qemu",
+      "node": "pve",
+      "name": "vm100",
+      "status": "running",
+      "cpu": 0.1,
+      "maxcpu": 2,
+      "mem": 1024,
+      "maxmem": 2048
+    },
+    {
+      "vmid": 200,
+      "type": "lxc",
+      "node": "pve",
+      "name": "ct200",
+      "status": "stopped"
+    }
+  ]
+}

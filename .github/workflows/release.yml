@@ -1,0 +1,95 @@
+name: Release
+
+# Runs when a vX.Y.Z tag is pushed. This file does not publish by itself.
+# Do not push a tag until the image should be public and the PyPI trusted
+# publisher for project pvepilot (environment pypi) is configured.
+# Registry publish stays a separate manual step: mcp-publisher login github,
+# then mcp-publisher publish, after the GHCR image is public and the PyPI
+# package exists. Set repository variable PVEPILOT_REGISTRY_PUBLISH=true and
+# dispatch this workflow with registry=true only when that is intentional.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: "Run the manual MCP Registry publish step"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 - "$version" << 'PY'
+          import pathlib, sys, tomllib
+          version = sys.argv[1]
+          project = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          if project != version:
+              raise SystemExit(f"pyproject.toml version {project} != tag {version}")
+          PY
+          minor="${version%.*}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.13"
+      - name: Build the wheel and source archive
+        run: uv build
+      - name: Publish to PyPI
+        run: uv publish
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/bauerpawel/pvepilot:${{ steps.version.outputs.version }}
+            ghcr.io/bauerpawel/pvepilot:${{ steps.version.outputs.minor }}
+            ghcr.io/bauerpawel/pvepilot:latest
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp deploy/pvepilot.service dist/pvepilot.service
+          tar -C . -czf dist/pvepilot-source.tar.gz \
+            --exclude .git --exclude .venv --exclude dist --exclude tests \
+            .
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file CHANGELOG.md
+
+  registry:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.registry && vars.PVEPILOT_REGISTRY_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish server.json to the MCP Registry
+        run: |
+          echo "Install mcp-publisher, run 'mcp-publisher login github' as bauerpawel, then 'mcp-publisher publish'."
+          echo "Refusing to publish automatically from this job without that login already present."
+          exit 1

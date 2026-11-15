@@ -1,0 +1,22 @@
+# Publish the MCP port on the host loopback only. The process inside the
+# container listens on 0.0.0.0 because the image sets MCP_HOST. Do not set
+# MCP_HOST=127.0.0.1 in pvepilot.env or the published port will not connect.
+services:
+  pvepilot:
+    image: ghcr.io/bauerpawel/pvepilot:0.1.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: pvepilot.env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./ca:/etc/pvepilot/ca:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

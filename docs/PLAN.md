@@ -221,4 +221,265 @@ Co te przywileje dają na endpointach przejrzanych w źródłach:
 - gość: `VM.Audit` na `/vms/{vmid}`;
 - storage: `Datastore.Audit` na `/storage/{storeid}`;
 - pula: `Pool.Audit` na `/pool/{pool}`;
-- węzeł: wpis jest budowany zawsze, a flaga audytu steruje [+22587 bytes at .content[1].resource.text]
+- węzeł: wpis jest budowany zawsze, a flaga audytu steruje tym, co wkłada `extract_node_stats`;
+- SDN: `SDN.Audit` na strefie.
+
+`PVEAuditor` na `/` spełnia te sprawdzenia. Rola nie obejmuje `VM.PowerMgmt`, `VM.Snapshot`, `VM.Snapshot.Rollback`, `VM.Backup`, `VM.Config.Disk` ani `Datastore.AllocateSpace`.
+
+`PVE::Storage::check_volume_access` jest sprawdzeniem odczytu konkretnego wolumenu. ISO, szablon i import przechodzą przy `Datastore.AllocateSpace` albo `Datastore.Audit`. Backup wymaga `Datastore.AllocateSpace` na storage i `VM.Backup` na właścicielu. Obraz dysku (`images` / `rootdir`) wymaga `Datastore.Audit` i `VM.Config.Disk`. Sam `PVEAuditor` nie przechodzi tego sprawdzenia dla backupu ani dla obrazu dysku. MVP nie wystawia narzędzia zawartości storage. Endpoint listy plików trzeba przeczytać osobno, zanim takie narzędzie powstanie.
+
+Zapis jest w pierwszym wydaniu i zostaje za flagą `PROXMOX_ENABLE_WRITE` (domyślnie `false`). Dostaje drugiego użytkownika i drugi token, nie rozszerzenie tokenu czytającego. Rola własna, z `pveum(1)`:
+
+```bash
+pveum role add MCPGuestControl --privs "VM.PowerMgmt VM.Snapshot"
+
+pveum user add mcp-write@pve --comment "MCP write"
+pveum acl modify /vms --users mcp-write@pve --roles MCPGuestControl
+pveum user token add mcp-write@pve mcp-write --privsep 1
+pveum acl modify /vms --tokens 'mcp-write@pve!mcp-write' --roles MCPGuestControl
+```
+
+Użytkownik czytający ma tylko `PVEAuditor`. Użytkownik zapisujący ma tylko `MCPGuestControl` na `/vms` (propagacja domyślnie włączona, więc schodzi na `/vms/{vmid}`). Rozdzielenie użytkowników zostaje skuteczne nawet przy pomyłkowym `--privsep 0`, bo użytkownik czytający tych przywilejów nie ma. Z kodu QEMU (`src/PVE/API2/Qemu.pm`) i LXC (`LXC/Status.pm`, `LXC/Snapshot.pm`):
+
+- `POST .../status/start`, `.../status/shutdown`, `.../status/stop` i `.../status/reboot` wymagają `VM.PowerMgmt` na `/vms/{vmid}` i zwracają string. Przykład UPID w wiki jest przy asynchronicznym utworzeniu LXC.
+- `POST .../snapshot` wymaga `VM.Snapshot`. Schemat tej metody opisuje zwracany string jako „the task ID”. Narzędzie tworzy snapshot. Nie woła rollbacku ani DELETE.
+- Rollback QEMU i LXC ma sprawdzenie `any` na `VM.Snapshot` i `VM.Snapshot.Rollback`. Przyznanie `VM.Snapshot` przepuszcza więc także rollback na tym endpoincie. Serwer MCP rollbacku nie wywołuje. Token z `VM.Snapshot` nadal może zrobić rollback poza tym serwerem.
+
+Konsola (`vncproxy`, `termproxy`, SPICE) zostaje poza zakresem: dokumentacja tokenów mówi, że te endpointy wymagają przywilejów użytkownika i nie są dostępne przez token.
+
+## 7. Narzędzia
+
+Wspólne argumenty narzędzi czytających: `server` (wymagany przy więcej niż jednym serwerze). Odpowiedź jest JSON-em przepuszczonym z API, obciętym do pól potrzebnych modelowi, z redakcją z sekcji 8. Błąd Proxmoxa (401, 403, 4xx, timeout, błąd TLS) wraca jako błąd narzędzia z kodem HTTP i komunikatem serwera, bez nagłówków i bez ciała, jeśli ciało mogłoby zawierać echo żądania.
+
+Czytanie, rejestrowane zawsze:
+
+| Narzędzie | Co woła | Argumenty poza `server` |
+| --- | --- | --- |
+| `list_servers` | tylko lokalna konfiguracja | brak |
+| `get_node_version` | `GET /nodes/{node}/version` | `node` |
+| `list_nodes` | `GET /nodes` | brak |
+| `get_node_status` | `GET /nodes/{node}/status` | `node` |
+| `get_cluster_status` | `GET /cluster/status` | brak |
+| `list_resources` | `GET /cluster/resources` | opcjonalne `type`: `vm`, `storage`, `node`, `sdn` |
+| `list_guests` | `list_resources` z `type=vm`, potem filtr | opcjonalne `kind`: `qemu` albo `lxc`, opcjonalne `node`, `status` |
+| `get_guest_status` | `.../qemu/{vmid}/status/current` albo `.../lxc/{vmid}/status/current` | `node`, `vmid`, `kind` |
+| `get_guest_config` | `.../config` dla tego `kind` | `node`, `vmid`, `kind` |
+| `list_snapshots` | `GET .../snapshot` | `node`, `vmid`, `kind` |
+| `list_storage` | `list_resources` z `type=storage` | opcjonalne `node` |
+| `list_tasks` | `GET /cluster/tasks` | opcjonalne `limit` (domyślnie 50, tnie już po stronie MCP; API tasks w przejrzanym schemacie nie ma parametru limitu) |
+
+`list_servers` zwraca nazwę, host, port, `verify_ssl`, `user` i nazwę tokenu. Sekretem, którego nie zwraca, jest wartość tokenu.
+
+`kind` jest jawny, bo ścieżki QEMU i LXC są inne. Gdy wywołujący poda samo VMID, narzędzie bierze `type` z wpisu `GET /cluster/resources`. Więcej niż jeden wpis o tym VMID jest błędem narzędzia, bez wybierania pierwszego z brzegu.
+
+Zapis jest w pierwszym wydaniu. Przy `PROXMOX_ENABLE_WRITE=false` (domyślnie) żadnego z tych narzędzi nie ma na liście `tools/list`. Przy `true` rejestrowane są wszystkie naraz: `guest_start`, `guest_shutdown`, `guest_stop`, `guest_reboot`, `guest_snapshot`. Wywołanie zapisu idzie klientem tokenu zapisującego. Odczyt nigdy nie używa tego tokenu.
+
+| Narzędzie | Metoda | `confirm` |
+| --- | --- | --- |
+| `guest_start` | `POST .../status/start` | `{server}:{node}:{vmid}:start` |
+| `guest_shutdown` | `POST .../status/shutdown` | `{server}:{node}:{vmid}:shutdown` |
+| `guest_stop` | `POST .../status/stop` | `{server}:{node}:{vmid}:stop` |
+| `guest_reboot` | `POST .../status/reboot` | `{server}:{node}:{vmid}:reboot` |
+| `guest_snapshot` | `POST .../snapshot` | `{server}:{node}:{vmid}:snapshot:{snapname}` |
+
+`confirm` musi być równy co do znaku. Opis narzędzia każe modelowi powtórzyć ten ciąg użytkownikowi i wywołać narzędzie dopiero po zgodzie. To hamulec pomyłki, nie granica wobec klienta, który sam poda właściwy ciąg. Granicą jest flaga, ACL tokenu i to, kto może wołać endpoint MCP.
+
+Narzędzie zapisu zwraca task ID i nie czeka na koniec zadania. Kolejne `list_tasks` pokazuje stan. Parametry niebezpieczne ze schematu (`skiplock`, `migratedfrom`, `force-cpu`, `timeout` równe zero) nie są wystawione. `guest_stop` jest osobnym narzędziem od `guest_shutdown`. W `src/PVE/API2/Qemu.pm` opis `stop` mówi, że proces QEMU kończy się natychmiast, porównuje to do wyjęcia wtyczki i ostrzega o możliwym uszkodzeniu danych VM. Opis `shutdown` mówi o zdarzeniu ACPI i czystym zamknięciu systemu gościa. W `LXC/Status.pm` opis `stop` mówi o natychmiastowym przerwaniu procesów w kontenerze, a `shutdown` o czystym zamknięciu.
+
+Poza zakresem także później, dopóki nie powstanie osobna decyzja: tworzenie i usuwanie gości, rollback i usuwanie snapshotów, migracja, backup, zmiana konfiguracji, zasilanie węzła, konsola.
+
+## 8. Bezpieczeństwo
+
+- Sekrety (`PROXMOX_TOKEN_SECRET`, `MCP_AUTH_TOKEN`, nagłówek `Authorization`, `PVEAPIToken`) nie wchodzą do logów, wyjątków, błędów narzędzi ani argumentów procesu. Filtr logów maskuje te wzorce, zanim zapisze linię. Test jednostkowy podaje sekret i sprawdza, że w przechwyconym logu go nie ma.
+- `get_guest_config` stosuje `PROXMOX_REDACT_GUEST_CONFIG`. Domyślnie `true`: przed zwrotem schodzi rekurencyjnie po JSON-ie i podmienia na `**********` wartość klucza `sshkeys` (bez względu na wielkość liter) oraz każdego klucza, którego nazwa zawiera `password` (też bez względu na wielkość liter, więc także `cipassword`). `false` zwraca ciało API bez tej podmiany. Inna wartość kończy start kodem 1. W aktualnym `src/PVE/API2/Qemu.pm` sam odczyt konfiguracji QEMU, konfiguracji oczekującej i konfiguracji snapshotu podmienia `cipassword` na `**********` jeszcze po stronie PVE, więc ta maska zostaje także przy `false`. Ten sam plik zalicza `sshkeys` do opcji cloud-init i w przejrzanym odczycie nie stosuje dla niego tej podmiany. `src/PVE/API2/LXC/Config.pm` nie zawiera `cipassword`. Lista kluczy maski MCP nie jest deklarowana jako kompletna.
+- Limit `PROXMOX_RPS` i `PROXMOX_MAX_CONCURRENCY` jest lokalny, na proces i na serwer. W przejrzanej dokumentacji API nie ma opisanego limitu zapytań klienta, więc serwer MCP nakłada własny, żeby gadatliwy model nie zalał `pveproxy`. Nadmiar czeka krótko, potem narzędzie zwraca błąd limitu.
+- Timeout bierze się z `PROXMOX_TIMEOUT`. Ponawianie dotyczy wyłącznie idempotentnego GET, najwyżej raz, i tylko przy błędzie połączenia. POST zapisu nie jest ponawiany.
+- Bind, `Origin` i bearer są opisane w sekcji 3. Porównanie bearea jest stałoczasowe.
+- Endpoint HTTP za reverse proxy dostaje TLS na proxy. Proces ufa nagłówkowi `X-Forwarded-For` tylko przy `MCP_TRUST_PROXY=true`, domyślnie `false`.
+- Obraz i usługa działają jako nie-root. Plik z sekretami ma tryb `0600` i właściciela użytkownika usługi.
+- Zapis jest wyłączony osobną flagą i osobnym tokenem Proxmoxa. Token czytający nie dostaje przywilejów zapisu „na zapas”.
+
+## 9. Struktura repozytorium
+
+```text
+README.md
+docs/PLAN.md
+pyproject.toml
+uv.lock
+src/pvepilot/
+  __init__.py
+  cli.py              # Streamable HTTP i healthz
+  config.py           # env -> model serwerów
+  server.py           # MCPServer i rejestracja narzędzi
+  proxmox.py          # fabryka ProxmoxAPI, limity, błędy
+  redact.py
+  tools_read.py
+  tools_write.py
+tests/
+  test_config.py
+  test_redact.py
+  test_tools_read.py
+  test_tools_write.py
+  fixtures/           # JSON z API, bez sekretów
+deploy/
+  Dockerfile
+  docker-compose.yml
+  pvepilot.env.example
+  pvepilot.service
+  install-lxc.sh
+  ct/pvepilot.sh
+  install/pvepilot-install.sh
+server.json
+.github/workflows/ci.yml
+.github/workflows/release.yml
+```
+
+`pyproject.toml` nazywa projekt i pakiet `pvepilot` i wystawia skrypt konsoli `pvepilot`. Zależności runtime: `mcp>=2.3,<3`, `proxmoxer>=2.3,<3`, `requests`. Grupa dev: `pytest`, `pytest-asyncio`, `respx` albo `responses`, `ruff`. Wersje górne są po to, żeby kolejne major SDK nie weszło samo. Python w projekcie: `>=3.13`.
+
+## 10. Obraz Docker
+
+Baza: `debian:13-slim`. To oficjalny obraz Debiana 13, ten sam system co szablon LXC, z Pythonem 3.13 z apt (`python3`, `python3-venv`, `ca-certificates`). Obraz `python:3.13-slim-trixie` też stoi na Debianie 13, ale wnosi własny CPython obok pakietu dystrybucji. Wspólna baza z LXC jest ważniejsza.
+
+Szkic, który ma powstać w `deploy/Dockerfile`:
+
+- etap budowania instaluje `uv` albo `pip` i tworzy venv w `/opt/pvepilot/venv` z lockfile;
+- etap końcowy kopiuje sam venv, bez toolchainu;
+- `useradd --system --create-home --home-dir /var/lib/pvepilot --shell /usr/sbin/nologin pvepilot`;
+- `USER pvepilot`;
+- `ENV MCP_HOST=0.0.0.0 MCP_PORT=8000`;
+- `LABEL io.modelcontextprotocol.server.name="io.github.bauerpawel/pvepilot"`;
+- `EXPOSE 8000`;
+- `HEALTHCHECK` woła `GET http://127.0.0.1:8000/healthz` (python z venv, bez dokładania curla);
+- `ENTRYPOINT` to konsola skryptu z venv.
+
+`deploy/docker-compose.yml` publikuje `127.0.0.1:8000:8000`, podaje `env_file: pvepilot.env` (plik lokalny, poza gitem) i montuje katalog CA jako `:ro`. `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, tymczasowy `tmpfs` na `/tmp`. Przykład w repozytorium to `pvepilot.env.example` z pustymi sekretami.
+
+## 11. Aplikacja w LXC
+
+Kontener LXC z szablonu Debian 13. Dokładną nazwę pliku bierze się z `pveam available --section system` w dniu instalacji (rodzina `debian-13-standard`; numer rewizji się zmienia). Aplikacja działa wewnątrz gościa, nie na hoście Proxmoxa, i rozmawia z API po HTTPS tak samo jak kontener Docker. Nie używa `pvesh` ani montowania `/etc/pve`.
+
+`deploy/install-lxc.sh` jest idempotentny i zakłada, że jest uruchomiony w tym LXC jako root:
+
+1. `apt-get install` pakietów `python3`, `python3-venv`, `ca-certificates`;
+2. użytkownik systemowy `pvepilot`;
+3. venv w `/opt/pvepilot/venv` i instalacja wydanego pakietu (wheel albo `pip install` z katalogu);
+4. utworzenie `/etc/pvepilot.env` z trybem `0600`, jeśli pliku nie ma, na podstawie example; istniejącego pliku nie nadpisuje;
+5. instalacja `pvepilot.service` i `systemctl enable --now`.
+
+Unit:
+
+- `User=pvepilot`, `Group=pvepilot`, `EnvironmentFile=/etc/pvepilot.env`;
+- `ExecStart=/opt/pvepilot/venv/bin/pvepilot`;
+- `Restart=on-failure`;
+- `NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/pvepilot`.
+
+Helper w stylu community-scripts jest w tym repozytorium i uruchamia się na hoście Proxmox VE 9. Nie jest zgłaszany upstream. Dwa pliki, zgodnie z układem opisanym w [anatomy of a container script](https://community-scripts.org/docs/ct/detailed_guide) (stan na 2026-11-15):
+
+- `deploy/ct/pvepilot.sh` ładuje silnik tak jak aktualny `ct/debian.sh`: `source` pliku `core/build.func`, z adresem domyślnym `https://raw.githubusercontent.com/community-scripts/core/main/core/build.func`, nadpisywanym przez `COMMUNITY_SCRIPTS_CORE_URL`. W dniu implementacji ten URL przypinamy do commita, nie do `main`.
+- `APP="pvepilot"`. Silnik składa z tego `NSAPP=pvepilot` i szuka `install/pvepilot-install.sh`. Osobnego nadpisania `NSAPP` nie trzeba, bo w nazwie nie ma spacji ani myślnika.
+- Domyślne, nadpisywalne zmienne: `var_os=debian`, `var_version=13`, `var_unprivileged=1`, `var_cpu=1`, `var_ram=512`, `var_disk=4`, `var_arm64=yes`. Kontener jest nieuprzywilejowany, bo proces tylko wychodzi po HTTPS do API.
+- `deploy/install/pvepilot-install.sh` jest tym, co silnik uruchamia w środku. Woła `install-lxc.sh` z wydanego archiwum. Nie instaluje Dockera.
+- Sekret nie wchodzi w argv. Gdy operator poda `ENV_FILE` wskazujący lokalny plik na hoście, skrypt kopiuje go do `/etc/pvepilot.env` w kontenerze (`pct push`) i ustawia `0600`. Bez `ENV_FILE` zostawia example i nie uruchamia usługi, dopóki plik z sekretami nie powstanie.
+- `update_script` podmienia venv z kolejnego wydania GitHub i restartuje usługę. `/etc/pvepilot.env` zostawia.
+
+## 12. Testy
+
+Jednostkowe, bez sieci:
+
+- parser konfiguracji: jeden serwer, wiele serwerów (klastry i węzły samodzielne), mieszanie obu schematów, złe nazwy, złe TLS, brak pary zapisującej przy włączonej fladze, sekrety nie pojawiają się w komunikacie błędu;
+- redakcja logów oraz `PROXMOX_REDACT_GUEST_CONFIG=true` i `false`;
+- `confirm` zapisu, w tym `reboot`: zgodny ciąg przechodzi do klienta zapisującego, niezgodny nie woła API, przy `PROXMOX_ENABLE_WRITE=false` żadnego narzędzia zapisu nie ma w rejestrze, przy `true` jest cała piątka.
+
+API Proxmoxa jest mockowane na poziomie HTTP (`responses` albo `respx` pod `requests`), fixture’ami JSON zdjętymi z dokumentacji i ze źródeł schematu, z usuniętymi sekretami. Testy narzędzi sprawdzają ścieżkę, metodę, nagłówek `Authorization` (wartość porównywana w teście, nie logowana) i kształt odpowiedzi dla: listy zasobów z filtrem `type=vm`, braku gościa bez `VM.Audit` (pusta lista, nie wyjątek), 403, timeoutu, błędu TLS.
+
+Test live jest oznaczony `pytest -m live` i uruchamia się tylko przy `PROXMOX_LIVE_TEST=true` oraz komplecie zmiennych wskazujących na klaster testowy. CI go nie uruchamia. Zakres live: `GET /api2/json/`, `list_nodes`, `list_guests` na klastrze jednowęzłowym. Zapis w teście live wymaga osobnego klastra i osobnej zgody. W MVP go nie ma.
+
+## 13. CI
+
+GitHub Actions, job na każdym pushu i pull requeście:
+
+1. `uv sync` i `ruff check` na Pythonie 3.13;
+2. `pytest` bez markera `live`;
+3. `docker build` z `deploy/Dockerfile` i start kontenera z fałszywym tokenem oraz `PROXMOX_STARTUP_CHECK=false`, potem oczekiwanie na kod 200 z `/healthz`.
+
+Obraz CI używa tego samego `debian:13-slim`. Sekrety Proxmoxa nie występują w workflow.
+
+## 14. Wersjonowanie, wydania i MCP Registry
+
+Wersja semantyczna pakietu, serwera MCP (`MCPServer(..., version=...)`) i pola `version` w `server.json` jest jedna. Tag gita `vX.Y.Z` buduje publiczny obraz `ghcr.io/bauerpawel/pvepilot:X.Y.Z` (oraz tagi `X.Y` i `latest`) dla `linux/amd64` i `linux/arm64`. Obraz jest publiczny, bo Registry przy weryfikacji OCI czyta adnotację, a prywatnego GHCR nie wciągnie. W obrazie nie ma sekretów. `CHANGELOG.md` powstaje przy pierwszym wydaniu kodu. Wydanie GitHub dołącza wheel i jednostkę systemd. Wheel służy instalatorowi LXC. Major protokołu MCP podbijamy tylko razem z majorem SDK, gdy zerwie się kompatybilność z klientami `2026-07-28`.
+
+Wpis w MCP Registry ma nazwę `io.github.bauerpawel/pvepilot`. Schemat sprawdzony 2026-11-15 to `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`. Registry jest w preview i dokumentacja zastrzega możliwe łamiące zmiany, więc schemat trzeba ponownie otworzyć w dniu pierwszego `publish`. Logowanie `mcp-publisher login github` kontem `bauerpawel` dowodzi własności namespace `io.github.bauerpawel`. Potem `mcp-publisher publish` czyta `server.json` z katalogu głównego.
+
+`remotes` nie wchodzi do `server.json`. Dokumentacja Registry mówi, że zdalny URL musi być publicznie osiągalny, a jeden URL może należeć tylko do jednej nazwy serwera. Ta aplikacja stoi u każdego użytkownika osobno, przy jego klastrze. Wspólnego endpointu nie ma.
+
+W `server.json` są dwa pakiety, oba z transportem `streamable-http` i `url` `http://127.0.0.1:8000/mcp`. To ten sam kształt, którego oficjalny przykład schematu używa dla pakietu nasłuchującego lokalnie.
+
+- OCI: identyfikator `ghcr.io/bauerpawel/pvepilot:<wersja>` niesie tag i nie ma osobnego pola `version` (tak walidator OCI wymaga w kodzie Registry). Adnotacja obrazu `io.modelcontextprotocol.server.name` ma wartość `io.github.bauerpawel/pvepilot`.
+- PyPI: `registryType` `pypi`, `identifier` `pvepilot`, `version` zgodna z tagiem, `runtimeHint` `uvx`. Właściciel sprawdził, że nazwa jest wolna. Publikacja jest w pierwszym wydaniu, razem z obrazem. README pakietu ma w osobnej linii komentarz `<!-- mcp-name: io.github.bauerpawel/pvepilot -->`, bo tak Registry sprawdza własność pakietu PyPI. Workflow tagu publikuje wheel przez trusted publisher (OIDC), bez długo żyjącego tokenu na PyPI.
+
+`environmentVariables` opisują zmienne procesu: wymagane sekrety (`PROXMOX_TOKEN_SECRET`, `MCP_AUTH_TOKEN`, a przy zapisie także `PROXMOX_WRITE_TOKEN_SECRET`) z `isSecret: true`, plus host, użytkownik i flaga zapisu.
+
+Opis w `server.json` i w README to „MCP server for Proxmox VE”. Tekst dodaje, że to niezależny klient API, bez afiliacji z Proxmox Server Solutions GmbH.
+
+Szkic pokazuje tożsamość i transport. `environmentVariables` dociągają zmienne z sekcji 4, które proces musi dostać. Sekrety mają `isSecret: true`.
+
+Szkic wpisu:
+
+```json
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bauerpawel/pvepilot",
+  "title": "pvepilot",
+  "description": "MCP server for Proxmox VE",
+  "repository": {
+    "url": "https://github.com/bauerpawel/pvepilot",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/bauerpawel/pvepilot:1.0.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8000/mcp"
+      }
+    },
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "pvepilot",
+      "version": "1.0.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8000/mcp"
+      }
+    }
+  ]
+}
+```
+
+Kolejność wydania: tag, publiczny obraz z etykietą, wheel na PyPI i w GitHub Release, `server.json` z tym samym numerem, `mcp-publisher publish`. Workflow `release.yml` robi obraz, wheel i publikację PyPI. Publikację do Registry uruchamia ręczny krok na tagu, po tym jak obraz jest już publiczny i pakiet `pvepilot` jest na PyPI, bo weryfikacja czyta adnotację obrazu i opis pakietu.
+
+## 15. Kamienie milowe
+
+1. Pierwsze wydanie `pvepilot`. Odczyt, cała piątka narzędzi zapisu za flagą domyślnie wyłączoną, dwa tokeny, jeden i wiele serwerów, Streamable HTTP ze statycznym bearerem, redakcja sterowana zmienną, `PROXMOX_VERIFY_SSL=false` z ostrzeżeniem, Docker, `install-lxc.sh`, helper community-scripts, testy mockowane, CI, publiczny GHCR, pakiet PyPI `pvepilot` i `server.json` w Registry. Cel: Proxmox VE 9.
+2. Później, już po odczytaniu ścieżek z API viewera węzła 9: odczyt agenta gościa (`VM.GuestAgent.Audit` jest w `PVEAuditor`) i zawartość storage zgodna z `check_volume_access`. Rollback, usuwanie snapshotów, tworzenie i usuwanie gości zostają poza tym krokiem.
+
+## 16. Decyzje
+
+Odpowiedzi właściciela z 2026-11-15. Sekcje 2–15 są już do nich dostosowane.
+
+1. Język zostaje przy Pythonie 3.13, `mcp` 2.3.x i `proxmoxer` 2.3.x.
+2. Zapis wchodzi w całości: `guest_start`, `guest_shutdown`, `guest_stop`, `guest_reboot` i `guest_snapshot`. `reboot` jest w tym zestawie, bo tak został wymieniony; ścieżka `POST .../status/reboot` z `VM.PowerMgmt` jest w aktualnym QEMU i LXC. Rollback, usuwanie snapshotu, tworzenie i usuwanie gości nie były w planowanych narzędziach i dalej ich nie ma. Flaga `PROXMOX_ENABLE_WRITE` domyślnie `false` rejestruje albo całą piątkę, albo nic. Token czytający to `PVEAuditor` na osobnym użytkowniku. Token zapisujący to rola `MCPGuestControl` (`VM.PowerMgmt`, `VM.Snapshot`) na `/vms`, też na osobnym użytkowniku. `VM.Snapshot` na endpoincie rollbacku jest alternatywą dla `VM.Snapshot.Rollback`, więc ten token potrafi zrobić rollback poza tym serwerem. Serwer tej metody nie wywołuje.
+3. Endpoint MCP uwierzytelnia statyczny bearer `MCP_AUTH_TOKEN`. Pełnego OAuth 2.1 nie budujemy. Jeden sekret na instancję.
+4. Klienci łączą się po Streamable HTTP. `stdio` nie jest transportem wdrożenia ani wpisem w Registry.
+5. Serwer idzie do MCP Registry jako `io.github.bauerpawel/pvepilot`, pakietem OCI `ghcr.io/bauerpawel/pvepilot` i pakietem PyPI `pvepilot`, bez `remotes`. PyPI jest w pierwszym wydaniu. Przepływ jest w sekcji 14.
+6. Właściciel ma jeden klaster i używa schematu jednego serwera. Konfiguracja wielu nazw obsługuje też kilka klastrów, węzły samodzielne i mieszankę. Jeden wpis to jeden endpoint API, nie każdy węzeł klastra.
+7. Obsługujemy tylko Proxmox VE 9.
+8. `PROXMOX_VERIFY_SSL=false` zostaje. Start loguje ostrzeżenie, a example i README opisują skutek.
+9. Helper w stylu community-scripts leży w tym repozytorium (`deploy/ct/pvepilot.sh` i `deploy/install/pvepilot-install.sh`). Upstream community-scripts nie jest częścią tej decyzji.
+10. Redakcją `get_guest_config` steruje `PROXMOX_REDACT_GUEST_CONFIG`, domyślnie `true`. Przy `true` maskowane są `sshkeys` i klucze zawierające `password`. Przy `false` wraca ciało API. Maska `cipassword` po stronie QEMU zostaje w obu trybach.
+
+Nowych pytań, które zmieniałyby kształt projektu, nie ma.

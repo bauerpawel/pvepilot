@@ -1,0 +1,110 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bauerpawel/pvepilot",
+  "title": "pvepilot",
+  "description": "MCP server for Proxmox VE. Independent client, not affiliated with Proxmox.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/bauerpawel/pvepilot",
+  "repository": {
+    "url": "https://github.com/bauerpawel/pvepilot",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/bauerpawel/pvepilot:0.1.0",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8000/mcp"
+      },
+      "environmentVariables": [
+        {
+          "name": "MCP_AUTH_TOKEN",
+          "description": "Static bearer clients send to /mcp.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "PROXMOX_HOST",
+          "description": "API host for the single-server layout. Do not set this together with PROXMOX_SERVERS.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_USER",
+          "description": "Read-only API user, form user@realm.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_TOKEN_SECRET",
+          "description": "Read-only API token secret for the single-server layout. Multi-server uses PROXMOX_SERVER_<NAME>_TOKEN_SECRET.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "PROXMOX_ENABLE_WRITE",
+          "description": "Register guest_start, guest_shutdown, guest_stop, guest_reboot, and guest_snapshot.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_WRITE_TOKEN_SECRET",
+          "description": "Write-token secret. Required on every configured server when PROXMOX_ENABLE_WRITE=true.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    },
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "pvepilot",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8000/mcp"
+      },
+      "environmentVariables": [
+        {
+          "name": "MCP_AUTH_TOKEN",
+          "description": "Static bearer clients send to /mcp.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "PROXMOX_HOST",
+          "description": "API host for the single-server layout. Do not set this together with PROXMOX_SERVERS.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_USER",
+          "description": "Read-only API user, form user@realm.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_TOKEN_SECRET",
+          "description": "Read-only API token secret for the single-server layout. Multi-server uses PROXMOX_SERVER_<NAME>_TOKEN_SECRET.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "PROXMOX_ENABLE_WRITE",
+          "description": "Register guest_start, guest_shutdown, guest_stop, guest_reboot, and guest_snapshot.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PROXMOX_WRITE_TOKEN_SECRET",
+          "description": "Write-token secret. Required on every configured server when PROXMOX_ENABLE_WRITE=true.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
