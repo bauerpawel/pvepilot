@@ -41,7 +41,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: "3.13"
 
