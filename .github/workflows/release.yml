@@ -1,55 +1,59 @@
 name: Release
 
-# Draft. Nothing in this workflow publishes on push or on a tag.
-# A dispatch with publish=true still does nothing until the repository
-# variable PVEPILOT_RELEASE_ENABLED is the string true. Do not set that
-# until the PyPI trusted publisher and GHCR package are ready.
+# Runs when a vX.Y.Z tag is pushed. This file does not publish by itself.
+# Do not push a tag until the image should be public and the PyPI trusted
+# publisher for project pvepilot (environment pypi) is configured.
+# Registry publish stays a separate manual step: mcp-publisher login github,
+# then mcp-publisher publish, after the GHCR image is public and the PyPI
+# package exists. Set repository variable PVEPILOT_REGISTRY_PUBLISH=true and
+# dispatch this workflow with registry=true only when that is intentional.
 
 on:
+  push:
+    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
-      publish:
-        description: "Publish the image to GHCR and the package to PyPI"
+      registry:
+        description: "Run the manual MCP Registry publish step"
         type: boolean
         default: false
-      version:
-        description: "Release version, for example 0.1.0. Must match pyproject.toml."
-        type: string
-        required: true
 
 permissions:
-  contents: read
+  contents: write
   packages: write
   id-token: write
 
 jobs:
   publish:
-    if: ${{ inputs.publish && vars.PVEPILOT_RELEASE_ENABLED == 'true' }}
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: pypi
     steps:
       - uses: actions/checkout@v7
-      - name: Check the version matches the tree
+      - name: Version from the tag
+        id: version
         run: |
-          python3 - << 'PY'
-          import pathlib, tomllib, os
-          version = os.environ["RELEASE_VERSION"]
+          version="${GITHUB_REF_NAME#v}"
+          python3 - "$version" << 'PY'
+          import pathlib, sys, tomllib
+          version = sys.argv[1]
           project = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
           if project != version:
-              raise SystemExit(f"pyproject.toml version {project} != {version}")
+              raise SystemExit(f"pyproject.toml version {project} != tag {version}")
           PY
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          minor="${version%.*}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
 
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: "3.13"
+      - name: Build the wheel and source archive
+        run: uv build
+      - name: Publish to PyPI
+        run: uv publish
 
-      - name: Build and publish the Python package
-        run: |
-          uv build
-          uv publish
-
+      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -59,14 +63,33 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
+          file: deploy/Dockerfile
           push: true
+          platforms: linux/amd64,linux/arm64
           tags: |
-            ghcr.io/bauerpawel/pvepilot:${{ inputs.version }}
+            ghcr.io/bauerpawel/pvepilot:${{ steps.version.outputs.version }}
+            ghcr.io/bauerpawel/pvepilot:${{ steps.version.outputs.minor }}
             ghcr.io/bauerpawel/pvepilot:latest
 
-  draft:
-    if: ${{ !(inputs.publish && vars.PVEPILOT_RELEASE_ENABLED == 'true') }}
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp deploy/pvepilot.service dist/pvepilot.service
+          tar -C . -czf dist/pvepilot-source.tar.gz \
+            --exclude .git --exclude .venv --exclude dist --exclude tests \
+            .
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file CHANGELOG.md
+
+  registry:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.registry && vars.PVEPILOT_REGISTRY_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Do not publish
-        run: echo "Release workflow is a draft. Nothing was published to GHCR or PyPI."
+      - uses: actions/checkout@v7
+      - name: Publish server.json to the MCP Registry
+        run: |
+          echo "Install mcp-publisher, run 'mcp-publisher login github' as bauerpawel, then 'mcp-publisher publish'."
+          echo "Refusing to publish automatically from this job without that login already present."
+          exit 1

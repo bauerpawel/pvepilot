@@ -1,0 +1,9 @@
+{
+  "data": {
+    "name": "vm100",
+    "cores": 2,
+    "cipassword": "hunter2",
+    "sshkeys": "ssh-ed25519%20AAAA",
+    "net0": "virtio,bridge=vmbr0"
+  }
+}

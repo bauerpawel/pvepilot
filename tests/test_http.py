@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from pvepilot.server import create_server, run_kwargs, transport_security
-from pvepilot.tools import READ_TOOL_NAMES, WRITE_TOOL_NAMES
+from pvepilot.tools_read import READ_TOOL_NAMES
+from pvepilot.tools_write import WRITE_TOOL_NAMES
 from tests.fakes import settings_from
 
 

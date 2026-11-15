@@ -9,21 +9,14 @@ Type=simple
 User=pvepilot
 Group=pvepilot
 Environment=PYTHONDONTWRITEBYTECODE=1
-EnvironmentFile=/etc/pvepilot/pvepilot.env
-ExecStart=/opt/pvepilot/bin/pvepilot
+EnvironmentFile=/etc/pvepilot.env
+ExecStart=/opt/pvepilot/venv/bin/pvepilot
 Restart=on-failure
-RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-LockPersonality=true
-RestrictSUIDSGID=true
-SystemCallArchitectures=native
+ReadWritePaths=/var/lib/pvepilot
 StateDirectory=pvepilot
 
 [Install]

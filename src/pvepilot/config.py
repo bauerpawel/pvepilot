@@ -20,7 +20,6 @@ _BOOL_TRUE = frozenset({"true", "1"})
 _BOOL_FALSE = frozenset({"false", "0"})
 _LOG_LEVELS = frozenset({"debug", "info", "warning", "error", "critical"})
 
-_TIMEOUT_MAX = 3600
 _LIMIT_MAX = 10_000
 
 
@@ -74,6 +73,7 @@ class Settings:
     rps: int
     log_level: str
     startup_check: bool
+    trust_proxy: bool
 
     @property
     def server_argument_required(self) -> bool:
@@ -121,6 +121,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     )
     rps = _parse_int(env, "PROXMOX_RPS", default=5, maximum=_LIMIT_MAX, problems=problems)
     startup_check = _parse_bool(env, "PROXMOX_STARTUP_CHECK", default=True, problems=problems)
+    trust_proxy = _parse_bool(env, "MCP_TRUST_PROXY", default=False, problems=problems)
 
     host = _optional(env, "PROXMOX_HOST")
     servers_raw = _optional(env, "PROXMOX_SERVERS")
@@ -187,6 +188,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         rps=rps,
         log_level=log_level,
         startup_check=startup_check,
+        trust_proxy=trust_proxy,
     )
 
 
@@ -207,13 +209,7 @@ def _load_server(
         host_ok = _validate_host(host_key, host, problems)
     port = _parse_int(env, f"{prefix}PORT", default=8006, maximum=65535, problems=problems)
     verify_ssl = _parse_bool(env, f"{prefix}VERIFY_SSL", default=True, problems=problems)
-    timeout = _parse_int(
-        env,
-        f"{prefix}TIMEOUT",
-        default=30,
-        maximum=_TIMEOUT_MAX,
-        problems=problems,
-    )
+    timeout = _parse_int(env, f"{prefix}TIMEOUT", default=30, maximum=None, problems=problems)
     ca_file = _optional(env, f"{prefix}CA_FILE")
     if ca_file is not None:
         _validate_ca_file(f"{prefix}CA_FILE", ca_file, problems)
@@ -330,20 +326,26 @@ def _parse_int(
     key: str,
     *,
     default: int,
-    maximum: int,
+    maximum: int | None,
     problems: list[str],
 ) -> int:
     raw = _optional(env, key)
     if raw is None:
         return default
     if _POSITIVE_INT.fullmatch(raw) is None:
-        problems.append(f"{key}: must be an integer from 1 to {maximum}")
+        problems.append(_int_rule(key, maximum))
         return default
     number = int(raw)
-    if number > maximum:
-        problems.append(f"{key}: must be an integer from 1 to {maximum}")
+    if maximum is not None and number > maximum:
+        problems.append(_int_rule(key, maximum))
         return default
     return number
+
+
+def _int_rule(key: str, maximum: int | None) -> str:
+    if maximum is None:
+        return f"{key}: must be a positive integer"
+    return f"{key}: must be an integer from 1 to {maximum}"
 
 
 def _optional(env: Mapping[str, str], key: str) -> str | None:

@@ -21,8 +21,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest
-      - run: bash -n ct/pvepilot.sh install/pvepilot-install.sh
+      - run: uv run pytest -m "not live"
+      - run: bash -n deploy/ct/pvepilot.sh deploy/install/pvepilot-install.sh deploy/install-lxc.sh
 
   docker:
     runs-on: ubuntu-latest
@@ -32,6 +32,27 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
+          file: deploy/Dockerfile
           push: false
+          load: true
           tags: pvepilot:ci
-          load: false
+      - name: Wait for /healthz
+        run: |
+          docker run -d --name pvepilot \
+            -p 127.0.0.1:8000:8000 \
+            -e MCP_AUTH_TOKEN=ci-fake-token \
+            -e PROXMOX_HOST=127.0.0.1 \
+            -e PROXMOX_USER=mcp@pve \
+            -e PROXMOX_TOKEN_NAME=mcp-readonly \
+            -e PROXMOX_TOKEN_SECRET=ci-fake-secret \
+            -e PROXMOX_STARTUP_CHECK=false \
+            -e PROXMOX_VERIFY_SSL=false \
+            pvepilot:ci
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/healthz; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs pvepilot
+          exit 1

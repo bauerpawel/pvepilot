@@ -1,6 +1,8 @@
 # pvepilot
 
-MCP server for Proxmox VE 9. It reads cluster state and, when you turn the flag on, can start, shut down, stop, reboot, or snapshot a guest. Clients connect over Streamable HTTP at `/mcp`. The same program runs in Docker or in a Debian 13 LXC.
+MCP server for Proxmox VE. Independent API client, not affiliated with Proxmox Server Solutions GmbH.
+
+It reads a Proxmox VE 9 cluster or standalone node and, when you turn the flag on, can start, shut down, stop, reboot, or snapshot a guest. Clients connect over Streamable HTTP at `/mcp`. The same program runs in Docker or in a Debian 13 LXC.
 
 <!-- mcp-name: io.github.bauerpawel/pvepilot -->
 
@@ -12,30 +14,36 @@ Read tools are always registered. Each one takes an optional `server` argument. 
 
 | Tool | Proxmox call |
 | --- | --- |
+| `list_servers` | local configuration only (no token secret) |
+| `get_node_version` | `GET /nodes/{node}/version` |
 | `list_nodes` | `GET /nodes` |
 | `get_node_status` | `GET /nodes/{node}/status` |
-| `get_node_version` | `GET /nodes/{node}/version` |
-| `list_resources` | `GET /cluster/resources` (`resource_type`: `vm`, `storage`, `node`, `sdn`) |
 | `get_cluster_status` | `GET /cluster/status` |
-| `list_tasks` | `GET /cluster/tasks` |
-| `list_guests` | `GET /cluster/resources?type=vm` (QEMU and LXC) |
-| `get_guest_status` | `GET /nodes/{node}/qemu\|lxc/{vmid}/status/current` |
-| `get_guest_config` | `GET /nodes/{node}/qemu\|lxc/{vmid}/config` |
-| `list_guest_snapshots` | `GET /nodes/{node}/qemu\|lxc/{vmid}/snapshot` |
+| `list_resources` | `GET /cluster/resources` (`type`: `vm`, `storage`, `node`, `sdn`) |
+| `list_guests` | `type=vm`, then optional `kind` (`qemu` or `lxc`), `node`, `status` |
+| `get_guest_status` | `.../qemu/{vmid}/status/current` or `.../lxc/{vmid}/status/current` |
+| `get_guest_config` | `.../config` for that kind |
+| `list_snapshots` | `GET .../snapshot` |
+| `list_storage` | `type=storage`, optional `node` |
+| `list_tasks` | `GET /cluster/tasks`, then the first `limit` rows (default 50) |
 
-`get_guest_config` masks password fields and `password=` parameters when `PROXMOX_REDACT_GUEST_CONFIG` is true (the default).
+Pass `node` and `kind` with a VMID, or pass only the VMID and the server looks the guest up in `GET /cluster/resources`. Two resources with the same VMID are an error. An empty guest list is a normal result when the read token cannot see any guest.
 
-These tools exist only when `PROXMOX_ENABLE_WRITE=true`. They return a Proxmox task id (`UPID`) and do not wait for the task to finish.
+`get_guest_config` masks `sshkeys` and any key whose name contains `password` (including `cipassword`) when `PROXMOX_REDACT_GUEST_CONFIG` is true (the default). The mask is `**********`. `false` returns the API body. QEMU still masks `cipassword` on its side before that body is sent.
 
-| Tool | Effect |
+These tools exist only when `PROXMOX_ENABLE_WRITE=true`, all five or none. Each one takes `confirm`, which must match exactly. The tool text tells the model to repeat that string to you and to call only after you agree. A wrong `confirm` does not call Proxmox. They return a task id and do not wait.
+
+| Tool | `confirm` |
 | --- | --- |
-| `guest_start` | Start the guest |
-| `guest_shutdown` | Ask the guest operating system to power off |
-| `guest_stop` | Power the guest off immediately |
-| `guest_reboot` | Reboot the guest |
-| `guest_snapshot` | Create a snapshot |
+| `guest_start` | `{server}:{node}:{vmid}:start` |
+| `guest_shutdown` | `{server}:{node}:{vmid}:shutdown` |
+| `guest_stop` | `{server}:{node}:{vmid}:stop` |
+| `guest_reboot` | `{server}:{node}:{vmid}:reboot` |
+| `guest_snapshot` | `{server}:{node}:{vmid}:snapshot:{snapname}` |
 
-API tokens cannot open a console. This server does not create, delete, migrate, or reconfigure guests.
+`guest_shutdown` asks the guest to power off (ACPI on QEMU). `guest_stop` powers it off immediately. On QEMU that is the same class of action as pulling the plug and can damage guest data. Snapshot create does not roll back or delete a snapshot.
+
+API tokens cannot open a console. This server does not create, delete, migrate, or reconfigure guests, and it does not roll back or delete snapshots.
 
 ## Proxmox users and tokens
 
@@ -50,17 +58,19 @@ pveum user token add mcp@pve mcp-readonly --privsep 1
 pveum acl modify / --tokens 'mcp@pve!mcp-readonly' --roles PVEAuditor
 ```
 
-Write access is a second user and a second token. The read token stays read-only. The custom role below is the smallest set that matches the write tools: `VM.PowerMgmt` for power actions and `VM.Snapshot` for snapshots. Guest lookup still uses the read token.
+Write access is a second user and a second token. The read user keeps only `PVEAuditor`. The write role is `MCPGuestControl` (`VM.PowerMgmt` and `VM.Snapshot`) on `/vms`, not on `/`. Reads never use the write token.
+
+`VM.Snapshot` is also accepted by the Proxmox rollback endpoint as an alternative to `VM.Snapshot.Rollback`. This server does not call rollback. A token that holds `VM.Snapshot` can still roll a snapshot back if something else calls that API.
 
 ```bash
-pveum role add MCPGuestOps --privs "VM.PowerMgmt,VM.Snapshot"
-pveum user add mcp-write@pve --comment "MCP guest power and snapshot"
-pveum acl modify / --users mcp-write@pve --roles MCPGuestOps
+pveum role add MCPGuestControl --privs "VM.PowerMgmt VM.Snapshot"
+pveum user add mcp-write@pve --comment "MCP write"
+pveum acl modify /vms --users mcp-write@pve --roles MCPGuestControl
 pveum user token add mcp-write@pve mcp-write --privsep 1
-pveum acl modify / --tokens 'mcp-write@pve!mcp-write' --roles MCPGuestOps
+pveum acl modify /vms --tokens 'mcp-write@pve!mcp-write' --roles MCPGuestControl
 ```
 
-Check the privilege names on the target node (`pveum role list` and the API viewer) before relying on this role. Paths in this project were taken from the Proxmox VE 9 sources described in [docs/PLAN.md](docs/PLAN.md).
+Check the privilege names on the target node (`pveum role list` and the API viewer). Paths in this project follow [docs/PLAN.md](docs/PLAN.md).
 
 ## TLS to Proxmox
 
@@ -69,6 +79,19 @@ The node certificate is signed by the cluster CA at `/etc/pve/pve-root-ca.pem`. 
 1. Publicly trusted certificate (ACME or a commercial CA): `PROXMOX_VERIFY_SSL=true` and no `PROXMOX_CA_FILE`.
 2. Default cluster CA: `PROXMOX_VERIFY_SSL=true` and `PROXMOX_CA_FILE` pointing at your copy of `pve-root-ca.pem`. The path is passed to `proxmoxer` as `verify_ssl`.
 3. `PROXMOX_VERIFY_SSL=false` turns verification off. Startup logs one warning per server, with the server name and without the certificate or the secret. Use this only when you already trust the network. It is not the production setting.
+
+## Host and Origin allow-lists
+
+`MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` are comma-separated lists checked on `/mcp`.
+
+- Set both, or leave both empty. One without the other is a startup error, because an empty host list with protection turned on would reject every request.
+- Empty lists on `MCP_HOST=127.0.0.1` keep the SDK default (`127.0.0.1`, `localhost`, `[::1]`).
+- A request whose `Origin` is not allowed gets **403**. A `Host` that is not allowed is rejected before a tool runs.
+- The Docker image sets `MCP_HOST=0.0.0.0`. The SDK does not arm the localhost default for that bind. Compose publishes only `127.0.0.1:8000`, which is enough for a client on the same machine. If a browser or another host name will call the server, set both lists, for example `MCP_ALLOWED_HOSTS=127.0.0.1:*,localhost:*` and `MCP_ALLOWED_ORIGINS=http://127.0.0.1:*,http://localhost:*`.
+
+`MCP_TRUST_PROXY` defaults to `false`. `X-Forwarded-For` is ignored unless you set it to `true` (the process is behind a reverse proxy you trust).
+
+The same comments are at the top of [deploy/pvepilot.env.example](deploy/pvepilot.env.example) and [.env.example](.env.example).
 
 ## Configuration
 
@@ -155,67 +178,67 @@ Other variables:
 | `MCP_ALLOWED_HOSTS` | empty | `Host` allow-list. Set together with origins, or leave both empty. |
 | `MCP_ALLOWED_ORIGINS` | empty | `Origin` allow-list. A bad `Origin` is rejected with 403. |
 | `PROXMOX_ENABLE_WRITE` | `false` | Register the five write tools |
-| `PROXMOX_REDACT_GUEST_CONFIG` | `true` | Mask secrets in `get_guest_config` |
+| `PROXMOX_REDACT_GUEST_CONFIG` | `true` | Mask `sshkeys` and `*password*` keys in `get_guest_config` |
 | `PROXMOX_STARTUP_CHECK` | `true` | `GET /api2/json/` at startup must succeed |
 | `PROXMOX_MAX_CONCURRENCY` | `4` | In-flight Proxmox calls per server |
 | `PROXMOX_RPS` | `5` | Started Proxmox calls per second per server |
-| `PROXMOX_TIMEOUT` | `30` | Per-request timeout, seconds (1–3600) |
+| `PROXMOX_TIMEOUT` | `30` | Per-request timeout, seconds. GET is retried once on a connection error. POST is not retried. |
+| `MCP_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` only when true |
 | `LOG_LEVEL` | `info` | `debug` still does not log secrets |
 
 On startup the process calls `GET /api2/json/` with the read token and, when write is enabled, with the write token. `PROXMOX_STARTUP_CHECK=false` turns a failure into a warning so the process can come up while Proxmox is briefly down.
 
-A full template is in [.env.example](.env.example).
+A full template is in [deploy/pvepilot.env.example](deploy/pvepilot.env.example) and [.env.example](.env.example). They are the same file.
 
 ## Docker
 
 The image is `debian:13-slim`, runs as the unprivileged user `pvepilot`, includes `ca-certificates`, and checks `GET /healthz`. Inside the container the server listens on `0.0.0.0`. Compose publishes that port on the host loopback only.
 
 ```bash
-cp .env.example .env
-# edit .env — set MCP_AUTH_TOKEN and the Proxmox token
-docker compose up --build -d
+cp deploy/pvepilot.env.example deploy/pvepilot.env
+# edit deploy/pvepilot.env — set MCP_AUTH_TOKEN and the Proxmox token
+docker compose -f deploy/docker-compose.yml up --build -d
 curl -fsS http://127.0.0.1:8000/healthz
 ```
 
-Do not set `MCP_HOST=127.0.0.1` in `.env` when you use this image. That would bind only inside the container's loopback and the published port would not connect. The image already sets `MCP_HOST=0.0.0.0`.
+Do not set `MCP_HOST=127.0.0.1` in `pvepilot.env` when you use this image. That would bind only inside the container's loopback and the published port would not connect. The image already sets `MCP_HOST=0.0.0.0`.
 
-Mount the cluster CA read-only when you need it. Uncomment the volume in [docker-compose.yml](docker-compose.yml):
-
-```yaml
-volumes:
-  - ./pve-root-ca.pem:/etc/pvepilot/pve-root-ca.pem:ro
-```
-
-and set `PROXMOX_CA_FILE=/etc/pvepilot/pve-root-ca.pem`.
+The Compose file mounts `deploy/ca` read-only at `/etc/pvepilot/ca`. Put a copy of `pve-root-ca.pem` there and set `PROXMOX_CA_FILE=/etc/pvepilot/ca/pve-root-ca.pem`. The container filesystem is read-only, all capabilities are dropped, and `/tmp` is a tmpfs.
 
 Point the MCP client at `http://127.0.0.1:8000/mcp` with header `Authorization: Bearer <MCP_AUTH_TOKEN>`.
 
-The image is not published by CI. `.github/workflows/release.yml` is a draft for GHCR and PyPI and does not publish unless you explicitly enable it.
+CI builds the image and checks `/healthz`. It does not push it. A `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes GHCR (`X.Y.Z`, `X.Y`, `latest`, `linux/amd64` and `linux/arm64`) and the PyPI package. Registry publication is a separate manual `mcp-publisher publish` after that image is public.
 
 ## LXC on Debian 13
 
 On a Proxmox VE host, as root, from a checkout of this repository:
 
 ```bash
-bash ct/pvepilot.sh
+bash deploy/ct/pvepilot.sh
 ```
 
-The helper creates an unprivileged Debian 13 container (1 core, 512 MiB, 4 GiB by default) and runs the installer inside it. It prints the container root password once. Override `CTID`, `PVEPILOT_BRIDGE`, `PVEPILOT_STORAGE`, `PVEPILOT_DISK`, `PVEPILOT_CORES`, and `PVEPILOT_MEMORY` when the defaults do not fit.
+That helper loads the community-scripts engine from a pinned commit and creates an unprivileged Debian 13 container (1 core, 512 MiB, 4 GiB, `arm64` allowed). It is not submitted upstream. To install your secrets with the container, point `ENV_FILE` at a file on the host. The file is copied with `pct push` and stored mode `0600`. The secret is not placed on the command line.
+
+```bash
+ENV_FILE=/root/pvepilot.env bash deploy/ct/pvepilot.sh
+```
+
+Without `ENV_FILE`, the example is left at `/etc/pvepilot.env` and the service is not started.
 
 Inside an existing Debian 13 container, as root:
 
 ```bash
-bash install/pvepilot-install.sh
+bash deploy/install-lxc.sh
 ```
 
-The installer creates the system user `pvepilot`, a virtualenv at `/opt/pvepilot`, the unit `pvepilot.service`, and, if it is missing, `/etc/pvepilot/pvepilot.env` from `.env.example` (mode `0640`, group `pvepilot`). It enables the unit and does not start it on a fresh template. Edit the env file, then:
+The installer uses `python3` and `python3-venv` from Debian, creates the system user `pvepilot`, a virtualenv at `/opt/pvepilot/venv`, and `pvepilot.service`. If `/etc/pvepilot.env` is missing it installs the example at mode `0600`, owned by `pvepilot`, and does not start the service. An existing env file is kept and the service is enabled and started. Edit the new file, then:
 
 ```bash
-systemctl restart pvepilot
+systemctl start pvepilot
 curl -fsS http://127.0.0.1:8000/healthz
 ```
 
-`bash ct/pvepilot.sh update` inside the container reinstalls from the source tree, or from the GitHub repository when you run it from a copy that has no checkout.
+`update` inside a container created by the helper replaces the venv from the GitHub release (or the default-branch archive before the first release) and leaves `/etc/pvepilot.env` alone.
 
 ## Client
 
@@ -248,6 +271,8 @@ uv run mypy
 uv run pytest
 ```
 
+`pytest` skips tests marked `live`. `PROXMOX_LIVE_TEST=true pytest -m live` runs `GET /api2/json/`, `list_nodes`, and `list_guests` against the cluster in the environment. CI does not set that variable and does not run write tools against a live node.
+
 `mcp dev` can still attach to the server object over stdio while you are editing, because that is how the SDK inspector works. stdio is not a deployment transport: the CLI, the image, the systemd unit, the LXC helper, and `server.json` do not expose it.
 
-The registry manifest is [server.json](server.json) (`io.github.bauerpawel/pvepilot`). Nothing in this repository publishes that manifest, the GHCR image, or the PyPI package.
+The registry manifest is [server.json](server.json) (`io.github.bauerpawel/pvepilot`). It has no `remotes` entry. Nothing in a normal push publishes that manifest, the GHCR image, or the PyPI package.

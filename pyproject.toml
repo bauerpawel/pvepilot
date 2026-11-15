@@ -4,9 +4,10 @@ version = "0.1.0"
 description = "MCP server for Proxmox VE"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "MIT"
 dependencies = [
-    "mcp>=2.3.0,<2.4",
-    "proxmoxer>=2.3.0,<2.4",
+    "mcp>=2.3,<3",
+    "proxmoxer>=2.3,<3",
     "requests>=2.32",
 ]
 
@@ -19,6 +20,7 @@ dev = [
     "mypy>=1.14",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
+    "responses>=0.25",
     "ruff>=0.8",
 ]
 
@@ -42,6 +44,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: calls a real Proxmox VE 9 node; skipped unless PROXMOX_LIVE_TEST=true"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -50,5 +54,5 @@ strict = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["proxmoxer", "proxmoxer.*", "mcp", "mcp.*"]
+module = ["proxmoxer", "proxmoxer.*", "mcp", "mcp.*", "responses", "responses.*"]
 ignore_missing_imports = true

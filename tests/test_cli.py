@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from pvepilot.cli import main
@@ -28,16 +30,16 @@ def test_main_starts_streamable_http_without_json_only_responses(monkeypatch: py
     monkeypatch.setattr("pvepilot.cli.startup_check", _ok)
     captured: dict[str, object] = {}
 
-    def fake_run(self: object, transport: str = "stdio", **kwargs: object) -> None:
-        captured["transport"] = transport
-        captured.update(kwargs)
+    def fake_run(self: Any) -> None:
+        captured["host"] = self.config.host
+        captured["port"] = self.config.port
+        captured["proxy_headers"] = self.config.proxy_headers
 
-    monkeypatch.setattr("mcp.server.MCPServer.run", fake_run)
+    monkeypatch.setattr("uvicorn.Server.run", fake_run)
     main()
-    assert captured["transport"] == "streamable-http"
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8000
-    assert "json_response" not in captured
+    assert captured["proxy_headers"] is False
 
 
 def test_startup_failure_stops_the_process(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

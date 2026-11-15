@@ -13,7 +13,7 @@ import requests
 from proxmoxer import ProxmoxAPI, ResourceException
 
 from pvepilot.config import ServerConfig, Settings, TokenAuth
-from pvepilot.limiter import RateLimiter
+from pvepilot.limiter import LimitExceeded, RateLimiter
 
 logger = logging.getLogger("pvepilot")
 
@@ -40,29 +40,36 @@ class ProxmoxClient:
         self._api = api
         self._limiter = limiter
 
-    async def call(self, fn: Callable[[], Any]) -> Any:
+    async def call(self, fn: Callable[[], Any], *, retry_get: bool = False) -> Any:
         def _run() -> Any:
             try:
-                return fn()
-            except ResourceException as exc:
-                raise ApiError(_api_error(exc)) from None
-            except requests.RequestException as exc:
-                raise ApiError(f"Proxmox request failed: {type(exc).__name__}") from None
+                return _invoke(fn)
+            except requests.ConnectionError:
+                # SSLError is a ConnectionError, and _invoke already turned it into ApiError.
+                if not retry_get:
+                    raise ApiError("Proxmox request failed: ConnectionError") from None
+                try:
+                    return _invoke(fn)
+                except requests.ConnectionError:
+                    raise ApiError("Proxmox request failed: ConnectionError") from None
 
-        async with self._limiter:
-            return await anyio.to_thread.run_sync(_run)
+        try:
+            async with self._limiter:
+                return await anyio.to_thread.run_sync(_run)
+        except LimitExceeded as exc:
+            raise ApiError(str(exc)) from None
 
     async def get_index(self) -> Any:
-        return await self.call(lambda: self._api.get())
+        return await self.call(lambda: self._api.get(), retry_get=True)
 
     async def list_nodes(self) -> Any:
-        return await self.call(lambda: self._api.nodes.get())
+        return await self.call(lambda: self._api.nodes.get(), retry_get=True)
 
     async def node_status(self, node: str) -> Any:
-        return await self.call(lambda: self._api.nodes(node).status.get())
+        return await self.call(lambda: self._api.nodes(node).status.get(), retry_get=True)
 
     async def node_version(self, node: str) -> Any:
-        return await self.call(lambda: self._api.nodes(node).version.get())
+        return await self.call(lambda: self._api.nodes(node).version.get(), retry_get=True)
 
     async def cluster_resources(self, resource_type: str | None = None) -> Any:
         def _run() -> Any:
@@ -70,27 +77,31 @@ class ProxmoxClient:
                 return self._api.cluster.resources.get()
             return self._api.cluster.resources.get(type=resource_type)
 
-        return await self.call(_run)
+        return await self.call(_run, retry_get=True)
 
     async def cluster_status(self) -> Any:
-        return await self.call(lambda: self._api.cluster.status.get())
+        return await self.call(lambda: self._api.cluster.status.get(), retry_get=True)
 
-    async def cluster_tasks(self, limit: int | None = None) -> Any:
-        def _run() -> Any:
-            if limit is None:
-                return self._api.cluster.tasks.get()
-            return self._api.cluster.tasks.get(limit=limit)
-
-        return await self.call(_run)
+    async def cluster_tasks(self) -> Any:
+        return await self.call(lambda: self._api.cluster.tasks.get(), retry_get=True)
 
     async def guest_status(self, node: str, guest_type: str, vmid: int) -> Any:
-        return await self.call(lambda: getattr(self._api.nodes(node), guest_type)(vmid).status.current.get())
+        return await self.call(
+            lambda: getattr(self._api.nodes(node), guest_type)(vmid).status.current.get(),
+            retry_get=True,
+        )
 
     async def guest_config(self, node: str, guest_type: str, vmid: int) -> Any:
-        return await self.call(lambda: getattr(self._api.nodes(node), guest_type)(vmid).config.get())
+        return await self.call(
+            lambda: getattr(self._api.nodes(node), guest_type)(vmid).config.get(),
+            retry_get=True,
+        )
 
     async def guest_snapshots(self, node: str, guest_type: str, vmid: int) -> Any:
-        return await self.call(lambda: getattr(self._api.nodes(node), guest_type)(vmid).snapshot.get())
+        return await self.call(
+            lambda: getattr(self._api.nodes(node), guest_type)(vmid).snapshot.get(),
+            retry_get=True,
+        )
 
     async def guest_power(self, node: str, guest_type: str, vmid: int, action: str) -> Any:
         return await self.call(lambda: getattr(getattr(self._api.nodes(node), guest_type)(vmid).status, action).post())
@@ -169,9 +180,19 @@ async def _probe(settings: Settings, server: ServerConfig, client: ProxmoxClient
     logger.info("startup check ok server=%s role=%s", server.name, role)
 
 
+def _invoke(fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except ResourceException as exc:
+        raise ApiError(_api_error(exc)) from None
+    except requests.exceptions.SSLError:
+        raise ApiError("Proxmox request failed: SSLError") from None
+    except requests.ConnectionError:
+        raise
+    except requests.RequestException as exc:
+        raise ApiError(f"Proxmox request failed: {type(exc).__name__}") from None
+
+
 def _api_error(exc: ResourceException) -> str:
-    content = exc.content if isinstance(exc.content, str) else str(exc.content)
-    content = _SECRET_HEADER.sub(r"\1***", content)
-    if len(content) > 300:
-        content = content[:300]
-    return f"Proxmox API {exc.status_code} {exc.status_message}: {content}"
+    message = f"Proxmox API {exc.status_code} {exc.status_message}".strip()
+    return _SECRET_HEADER.sub(r"\1***", message)

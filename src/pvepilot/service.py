@@ -17,8 +17,54 @@ _RESOURCE_TYPES = frozenset({"vm", "storage", "node", "sdn"})
 _GUEST_TYPES = frozenset({"qemu", "lxc"})
 _POWER_ACTIONS = frozenset({"start", "shutdown", "stop", "reboot"})
 _VMID_MAX = 999_999_999
+_TASK_LIMIT_DEFAULT = 50
 _TASK_LIMIT_MAX = 10_000
-_DESCRIPTION_MAX = 1024
+
+_NODE_FIELDS = ("node", "status", "cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime", "type")
+_NODE_STATUS_FIELDS = ("cpu", "wait", "memory", "loadavg", "rootfs", "uptime", "pveversion", "kversion", "idle")
+_VERSION_FIELDS = ("version", "release", "repoid")
+_CLUSTER_FIELDS = ("type", "name", "online", "local", "nodeid", "quorate", "ip", "level", "id", "nodes")
+_RESOURCE_FIELDS = (
+    "id",
+    "type",
+    "vmid",
+    "name",
+    "node",
+    "status",
+    "cpu",
+    "maxcpu",
+    "mem",
+    "maxmem",
+    "disk",
+    "maxdisk",
+    "uptime",
+    "pool",
+    "tags",
+    "storage",
+    "shared",
+    "content",
+    "used",
+    "avail",
+    "total",
+    "sdn",
+)
+_TASK_FIELDS = ("upid", "node", "type", "id", "user", "status", "starttime", "endtime", "pid")
+_GUEST_STATUS_FIELDS = (
+    "status",
+    "vmid",
+    "name",
+    "cpus",
+    "maxmem",
+    "mem",
+    "disk",
+    "maxdisk",
+    "uptime",
+    "pid",
+    "qmpstatus",
+    "ha",
+    "agent",
+)
+_SNAPSHOT_FIELDS = ("name", "description", "snaptime", "vmstate", "parent")
 
 
 class ProxmoxService:
@@ -26,113 +72,176 @@ class ProxmoxService:
         self._settings = settings
         self._runtimes = runtimes
 
+    def list_servers(self) -> dict[str, Any]:
+        return {
+            "servers": [
+                {
+                    "name": server.name,
+                    "host": server.host,
+                    "port": server.port,
+                    "verify_ssl": server.verify_ssl,
+                    "user": server.read.user,
+                    "token_name": server.read.token_name,
+                }
+                for server in self._settings.servers
+            ]
+        }
+
     async def list_nodes(self, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         data = await self._read(runtime, runtime.read.list_nodes())
-        return {"server": runtime.config.name, "nodes": _as_list(data)}
+        return {"server": runtime.config.name, "nodes": _project(data, _NODE_FIELDS)}
 
     async def get_node_status(self, node: str, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         node = _node(node)
         data = await self._read(runtime, runtime.read.node_status(node))
-        return {"server": runtime.config.name, "node": node, "status": _as_dict(data)}
+        return {"server": runtime.config.name, "node": node, "status": _project(data, _NODE_STATUS_FIELDS)}
 
     async def get_node_version(self, node: str, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         node = _node(node)
         data = await self._read(runtime, runtime.read.node_version(node))
-        return {"server": runtime.config.name, "node": node, "version": _as_dict(data)}
+        return {"server": runtime.config.name, "node": node, "version": _project(data, _VERSION_FIELDS)}
 
     async def list_resources(self, resource_type: str | None, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         if resource_type is not None and resource_type not in _RESOURCE_TYPES:
-            raise ToolError("resource_type must be vm, storage, node, or sdn")
+            raise ToolError("type must be vm, storage, node, or sdn")
         data = await self._read(runtime, runtime.read.cluster_resources(resource_type))
-        return {"server": runtime.config.name, "resources": _as_list(data)}
+        return {"server": runtime.config.name, "resources": _project(data, _RESOURCE_FIELDS)}
 
     async def get_cluster_status(self, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
         data = await self._read(runtime, runtime.read.cluster_status())
-        return {"server": runtime.config.name, "status": _as_list(data)}
+        return {"server": runtime.config.name, "status": _project(data, _CLUSTER_FIELDS)}
 
-    async def list_tasks(self, limit: int | None, server: str | None) -> dict[str, Any]:
+    async def list_guests(
+        self,
+        kind: str | None,
+        node: str | None,
+        status: str | None,
+        server: str | None,
+    ) -> dict[str, Any]:
         runtime = self._resolve(server)
-        if limit is not None and (limit < 1 or limit > _TASK_LIMIT_MAX):
-            raise ToolError(f"limit must be an integer from 1 to {_TASK_LIMIT_MAX}")
-        data = await self._read(runtime, runtime.read.cluster_tasks(limit))
-        return {"server": runtime.config.name, "tasks": _as_list(data)}
-
-    async def list_guests(self, node: str | None, server: str | None) -> dict[str, Any]:
-        runtime = self._resolve(server)
+        if kind is not None:
+            kind = _kind(kind)
         if node is not None:
             node = _node(node)
         data = _as_list(await self._read(runtime, runtime.read.cluster_resources("vm")))
         guests = [item for item in data if isinstance(item, dict) and item.get("type") in _GUEST_TYPES]
+        if kind is not None:
+            guests = [item for item in guests if item.get("type") == kind]
         if node is not None:
             guests = [item for item in guests if item.get("node") == node]
-        return {"server": runtime.config.name, "guests": guests}
+        if status is not None:
+            guests = [item for item in guests if item.get("status") == status]
+        return {"server": runtime.config.name, "guests": _project(guests, _RESOURCE_FIELDS)}
 
-    async def get_guest_status(self, vmid: int, server: str | None) -> dict[str, Any]:
+    async def list_storage(self, node: str | None, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
-        guest = await self._find_guest(runtime, _vmid(vmid))
-        data = await self._read(
-            runtime,
-            runtime.read.guest_status(guest["node"], guest["type"], guest["vmid"]),
-        )
-        return {**guest, "status": _as_dict(data)}
+        if node is not None:
+            node = _node(node)
+        data = _as_list(await self._read(runtime, runtime.read.cluster_resources("storage")))
+        if node is not None:
+            data = [item for item in data if isinstance(item, dict) and item.get("node") == node]
+        return {"server": runtime.config.name, "storage": _project(data, _RESOURCE_FIELDS)}
 
-    async def get_guest_config(self, vmid: int, server: str | None) -> dict[str, Any]:
+    async def list_tasks(self, limit: int | None, server: str | None) -> dict[str, Any]:
         runtime = self._resolve(server)
-        guest = await self._find_guest(runtime, _vmid(vmid))
+        if limit is None:
+            limit = _TASK_LIMIT_DEFAULT
+        if limit < 1 or limit > _TASK_LIMIT_MAX:
+            raise ToolError(f"limit must be an integer from 1 to {_TASK_LIMIT_MAX}")
+        data = _as_list(await self._read(runtime, runtime.read.cluster_tasks()))
+        return {"server": runtime.config.name, "tasks": _project(data, _TASK_FIELDS)[:limit]}
+
+    async def get_guest_status(
+        self,
+        vmid: int,
+        node: str | None,
+        kind: str | None,
+        server: str | None,
+    ) -> dict[str, Any]:
+        runtime = self._resolve(server)
+        guest = await self._guest(runtime, vmid, node, kind)
+        data = await self._read(runtime, runtime.read.guest_status(guest["node"], guest["type"], guest["vmid"]))
+        return {**guest, "status": _project(data, _GUEST_STATUS_FIELDS)}
+
+    async def get_guest_config(
+        self,
+        vmid: int,
+        node: str | None,
+        kind: str | None,
+        server: str | None,
+    ) -> dict[str, Any]:
+        runtime = self._resolve(server)
+        guest = await self._guest(runtime, vmid, node, kind)
         data = _as_dict(
-            await self._read(
-                runtime,
-                runtime.read.guest_config(guest["node"], guest["type"], guest["vmid"]),
-            )
+            await self._read(runtime, runtime.read.guest_config(guest["node"], guest["type"], guest["vmid"]))
         )
         if self._settings.redact_guest_config:
             data = redact_guest_config(data)
         return {**guest, "config": data}
 
-    async def list_guest_snapshots(self, vmid: int, server: str | None) -> dict[str, Any]:
-        runtime = self._resolve(server)
-        guest = await self._find_guest(runtime, _vmid(vmid))
-        data = await self._read(
-            runtime,
-            runtime.read.guest_snapshots(guest["node"], guest["type"], guest["vmid"]),
-        )
-        return {**guest, "snapshots": _as_list(data)}
-
-    async def guest_power(self, action: str, vmid: int, server: str | None) -> dict[str, Any]:
-        if action not in _POWER_ACTIONS:
-            raise ToolError("unsupported power action")
-        runtime = self._resolve(server)
-        guest = await self._find_guest(runtime, _vmid(vmid))
-        client = self._write_client(runtime)
-        result = await self._read(
-            runtime,
-            client.guest_power(guest["node"], guest["type"], guest["vmid"], action),
-        )
-        return {**guest, "action": action, "upid": _upid(result)}
-
-    async def guest_snapshot(
+    async def list_snapshots(
         self,
         vmid: int,
-        snapname: str,
-        description: str | None,
+        node: str | None,
+        kind: str | None,
         server: str | None,
     ) -> dict[str, Any]:
         runtime = self._resolve(server)
-        guest = await self._find_guest(runtime, _vmid(vmid))
-        snapname = _snapname(snapname)
-        if description is not None:
-            description = _description(description)
+        guest = await self._guest(runtime, vmid, node, kind)
+        data = await self._read(runtime, runtime.read.guest_snapshots(guest["node"], guest["type"], guest["vmid"]))
+        return {**guest, "snapshots": _project(data, _SNAPSHOT_FIELDS)}
+
+    async def guest_power(
+        self,
+        action: str,
+        *,
+        vmid: int,
+        node: str,
+        kind: str,
+        confirm: str,
+        server: str | None,
+    ) -> dict[str, Any]:
+        if action not in _POWER_ACTIONS:
+            raise ToolError("unsupported power action")
+        runtime = self._resolve(server)
+        located = _explicit_guest(runtime.config.name, vmid, node, kind)
+        expected = f"{located['server']}:{located['node']}:{located['vmid']}:{action}"
+        if confirm != expected:
+            raise ToolError(f"confirm must be exactly {expected}")
         client = self._write_client(runtime)
         result = await self._read(
             runtime,
-            client.create_snapshot(guest["node"], guest["type"], guest["vmid"], snapname, description),
+            client.guest_power(located["node"], located["type"], located["vmid"], action),
         )
-        return {**guest, "action": "snapshot", "snapname": snapname, "upid": _upid(result)}
+        return {**located, "action": action, "upid": _upid(result)}
+
+    async def guest_snapshot(
+        self,
+        *,
+        vmid: int,
+        node: str,
+        kind: str,
+        snapname: str,
+        confirm: str,
+        server: str | None,
+    ) -> dict[str, Any]:
+        runtime = self._resolve(server)
+        located = _explicit_guest(runtime.config.name, vmid, node, kind)
+        snapname = _snapname(snapname)
+        expected = f"{located['server']}:{located['node']}:{located['vmid']}:snapshot:{snapname}"
+        if confirm != expected:
+            raise ToolError(f"confirm must be exactly {expected}")
+        client = self._write_client(runtime)
+        result = await self._read(
+            runtime,
+            client.create_snapshot(located["node"], located["type"], located["vmid"], snapname, None),
+        )
+        return {**located, "action": "snapshot", "snapname": snapname, "upid": _upid(result)}
 
     def _resolve(self, name: str | None) -> ServerRuntime:
         if name is None:
@@ -150,7 +259,20 @@ class ProxmoxService:
             raise ToolError("write tools are not enabled (PROXMOX_ENABLE_WRITE is false)")
         return runtime.write
 
-    async def _find_guest(self, runtime: ServerRuntime, vmid: int) -> dict[str, Any]:
+    async def _guest(
+        self,
+        runtime: ServerRuntime,
+        vmid: int,
+        node: str | None,
+        kind: str | None,
+    ) -> dict[str, Any]:
+        vmid = _vmid(vmid)
+        if node is not None and kind is not None:
+            return _explicit_guest(runtime.config.name, vmid, node, kind)
+        if node is not None:
+            node = _node(node)
+        if kind is not None:
+            kind = _kind(kind)
         data = _as_list(await self._read(runtime, runtime.read.cluster_resources("vm")))
         matches: list[dict[str, Any]] = []
         for item in data:
@@ -163,25 +285,29 @@ class ProxmoxService:
                 item_vmid = int(raw_vmid)
             except ValueError:
                 continue
-            if item_vmid == vmid:
-                matches.append(item)
+            if item_vmid != vmid:
+                continue
+            item_node = item.get("node")
+            item_kind = item.get("type")
+            if not isinstance(item_node, str) or not isinstance(item_kind, str):
+                continue
+            if node is not None and item_node != node:
+                continue
+            if kind is not None and item_kind != kind:
+                continue
+            matches.append(item)
         if not matches:
             raise ToolError(f"guest {vmid} was not found on server {runtime.config.name}")
         if len(matches) > 1:
             raise ToolError(f"guest {vmid} matched more than one resource on server {runtime.config.name}")
-        guest = matches[0]
-        node = guest.get("node")
-        guest_type = guest.get("type")
-        if not isinstance(node, str) or _NODE.fullmatch(node) is None:
+        found = matches[0]
+        found_node = found.get("node")
+        found_kind = found.get("type")
+        if not isinstance(found_node, str) or _NODE.fullmatch(found_node) is None:
             raise ToolError(f"guest {vmid} has no usable node name on server {runtime.config.name}")
-        if guest_type not in _GUEST_TYPES:
+        if found_kind not in _GUEST_TYPES:
             raise ToolError(f"guest {vmid} has an unsupported type on server {runtime.config.name}")
-        return {
-            "server": runtime.config.name,
-            "node": node,
-            "vmid": vmid,
-            "type": guest_type,
-        }
+        return {"server": runtime.config.name, "node": found_node, "vmid": vmid, "type": found_kind}
 
     async def _read(self, runtime: ServerRuntime, awaitable: Any) -> Any:
         try:
@@ -190,10 +316,20 @@ class ProxmoxService:
             raise ToolError(f"{runtime.config.name}: {exc}") from None
 
 
+def _explicit_guest(server: str, vmid: int, node: str, kind: str) -> dict[str, Any]:
+    return {"server": server, "node": _node(node), "vmid": _vmid(vmid), "type": _kind(kind)}
+
+
 def _node(node: str) -> str:
     if _NODE.fullmatch(node) is None:
         raise ToolError("node must be a Proxmox node name")
     return node
+
+
+def _kind(kind: str) -> str:
+    if kind not in _GUEST_TYPES:
+        raise ToolError("kind must be qemu or lxc")
+    return kind
 
 
 def _vmid(vmid: int) -> int:
@@ -210,10 +346,12 @@ def _snapname(snapname: str) -> str:
     return snapname
 
 
-def _description(description: str) -> str:
-    if len(description) > _DESCRIPTION_MAX or any(ord(char) < 32 for char in description):
-        raise ToolError(f"description must be printable text up to {_DESCRIPTION_MAX} characters")
-    return description
+def _project(data: Any, fields: tuple[str, ...]) -> Any:
+    if isinstance(data, list):
+        return [_project(item, fields) for item in data]
+    if isinstance(data, dict):
+        return {key: data[key] for key in fields if key in data}
+    raise ToolError("unexpected Proxmox response")
 
 
 def _as_list(data: Any) -> list[Any]:

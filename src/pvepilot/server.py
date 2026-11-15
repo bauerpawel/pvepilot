@@ -16,15 +16,19 @@ from pvepilot.auth import StaticBearerVerifier
 from pvepilot.config import Settings
 from pvepilot.proxmox import ServerRuntime
 from pvepilot.service import ProxmoxService
-from pvepilot.tools import register_tools
+from pvepilot.tools_read import register_read_tools
+from pvepilot.tools_write import register_write_tools
 
 _INSTRUCTIONS = (
-    "pvepilot reads Proxmox VE 9. Each configured server is one cluster or one standalone node. "
-    "Pass server when more than one is configured; a single PROXMOX_HOST entry is named default "
-    "and server may be omitted. guest_start, guest_shutdown, guest_stop, guest_reboot, and "
-    "guest_snapshot exist only when write access is enabled. guest_shutdown asks the guest to "
-    "power off. guest_stop powers it off immediately. Power and snapshot tools return a task "
-    "UPID and do not wait. Guest config secrets are masked by default."
+    "pvepilot is an independent Proxmox VE 9 API client, not affiliated with Proxmox Server Solutions GmbH. "
+    "Each configured server is one cluster or one standalone node. Pass server when more than one is "
+    "configured; a single PROXMOX_HOST entry is named default and server may be omitted. "
+    "list_servers shows configured names and never returns token secrets. "
+    "guest_start, guest_shutdown, guest_stop, guest_reboot, and guest_snapshot exist only when write "
+    "access is enabled. Repeat each tool's confirm string to the user and call it only after they agree. "
+    "guest_shutdown asks the guest to power off. guest_stop powers it off immediately and can damage data. "
+    "Power and snapshot tools return a task id and do not wait. "
+    "Guest config masks sshkeys and password fields by default."
 )
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -57,7 +61,10 @@ def create_server(settings: Settings, runtimes: dict[str, ServerRuntime]) -> MCP
                 validate_token_resource=False,
             ),
         )
-    register_tools(mcp, ProxmoxService(settings, runtimes), enable_write=settings.enable_write)
+    service = ProxmoxService(settings, runtimes)
+    register_read_tools(mcp, service)
+    if settings.enable_write:
+        register_write_tools(mcp, service)
     _register_health(mcp)
     return mcp
 
@@ -109,13 +116,19 @@ def run_kwargs(settings: Settings) -> dict[str, object]:
 
 
 def serve(server: MCPServer, settings: Settings) -> None:
+    import uvicorn
+
     security = transport_security(settings)
     if security is None:
-        server.run("streamable-http", host=settings.mcp_host, port=settings.mcp_port)
-        return
-    server.run(
-        "streamable-http",
+        app = server.streamable_http_app(host=settings.mcp_host)
+    else:
+        app = server.streamable_http_app(host=settings.mcp_host, transport_security=security)
+    config = uvicorn.Config(
+        app,
         host=settings.mcp_host,
         port=settings.mcp_port,
-        transport_security=security,
+        log_level=settings.log_level.lower(),
+        proxy_headers=settings.trust_proxy,
+        forwarded_allow_ips="*" if settings.trust_proxy else "127.0.0.1",
     )
+    uvicorn.Server(config).run()
