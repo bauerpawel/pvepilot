@@ -1,0 +1,63 @@
+{
+  "data": [
+    {
+      "id": "qemu/100",
+      "type": "qemu",
+      "vmid": 100,
+      "name": "web",
+      "node": "pve",
+      "status": "running",
+      "cpu": 0.02,
+      "maxcpu": 2,
+      "mem": 1073741824,
+      "maxmem": 2147483648,
+      "disk": 0,
+      "maxdisk": 34359738368,
+      "uptime": 86400,
+      "template": 0
+    },
+    {
+      "id": "node/pve",
+      "type": "node",
+      "node": "pve",
+      "status": "online",
+      "cpu": 0.07,
+      "maxcpu": 4,
+      "mem": 8287133696,
+      "maxmem": 33366519808,
+      "disk": 34372333568,
+      "maxdisk": 62297829376,
+      "uptime": 132373,
+      "level": "",
+      "cgroup-mode": 2
+    },
+    {
+      "id": "storage/pve/local",
+      "type": "storage",
+      "storage": "local",
+      "node": "pve",
+      "status": "available",
+      "content": "iso,vztmpl,backup",
+      "plugintype": "dir",
+      "shared": 0,
+      "disk": 34372333568,
+      "maxdisk": 62297829376
+    },
+    {
+      "status": "ok",
+      "type": "network",
+      "node": "pve2",
+      "network": "localnetwork",
+      "id": "network/pve2/zone/localnetwork",
+      "network-type": "zone"
+    },
+    {
+      "type": "network",
+      "status": "ok",
+      "network-type": "zone",
+      "id": "network/pve/zone/localnetwork",
+      "network": "localnetwork",
+      "node": "pve"
+    }
+  ]
+}

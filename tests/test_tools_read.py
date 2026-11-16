@@ -10,10 +10,11 @@ import pytest
 import requests
 import responses
 from mcp.server.mcpserver.exceptions import ToolError
+from proxmoxer import ResourceException
 
 from pvepilot.proxmox import build_runtimes
 from pvepilot.service import ProxmoxService
-from tests.fakes import settings_from
+from tests.fakes import service_for, settings_from
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BASE = "https://pve.example:8006/api2/json"
@@ -153,6 +154,123 @@ async def test_list_tasks_is_sliced_locally() -> None:
     responses.add_callback(responses.GET, f"{BASE}/cluster/tasks", callback=callback)
     limited = await _service().list_tasks(1, None)
     assert len(limited["tasks"]) == 1
+
+
+ZONE_PVE2 = {
+    "id": "network/pve2/zone/localnetwork",
+    "type": "network",
+    "node": "pve2",
+    "status": "ok",
+    "network": "localnetwork",
+    "network-type": "zone",
+}
+ZONE_PVE = {
+    "id": "network/pve/zone/localnetwork",
+    "type": "network",
+    "node": "pve",
+    "status": "ok",
+    "network": "localnetwork",
+    "network-type": "zone",
+}
+
+
+@responses.activate
+@pytest.mark.asyncio
+async def test_unfiltered_resources_keep_sdn_zone_fields() -> None:
+    responses.add(responses.GET, f"{BASE}/cluster/resources", json=_load("resources_all.json"), status=200)
+    result = await _service().list_resources(None, None)
+    zones = [item for item in result["resources"] if item["type"] == "network"]
+    assert zones == [ZONE_PVE2, ZONE_PVE]
+
+
+@responses.activate
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource_type", ["network", "sdn"])
+async def test_sdn_zones_are_filtered_here_because_ve9_rejects_type_network(resource_type: str) -> None:
+    # Proxmox VE 9.2 returns SDN zones as type "network", answers type=sdn with no rows,
+    # and rejects type=network with 400, so pvepilot asks for everything and filters locally.
+    def callback(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        assert "type=" not in (request.path_url or "")
+        return 200, {}, json.dumps(_load("resources_all.json"))
+
+    responses.add_callback(responses.GET, f"{BASE}/cluster/resources", callback=callback)
+    result = await _service().list_resources(resource_type, None)
+    assert result["resources"] == [ZONE_PVE2, ZONE_PVE]
+
+
+@responses.activate
+@pytest.mark.asyncio
+async def test_list_snapshots_drops_the_current_pseudo_entry_and_keeps_its_parent() -> None:
+    responses.add(responses.GET, f"{BASE}/nodes/pve/qemu/100/snapshot", json=_load("snapshots.json"), status=200)
+    result = await _service().list_snapshots(100, "pve", "qemu", None)
+    assert result["snapshots"] == [
+        {"name": "before-upgrade", "description": "", "snaptime": 1762000000, "vmstate": 0},
+        {
+            "name": "after-upgrade",
+            "description": "kernel 6.14",
+            "snaptime": 1762100000,
+            "vmstate": 1,
+            "parent": "before-upgrade",
+        },
+    ]
+    assert result["current_parent"] == "after-upgrade"
+
+
+@responses.activate
+@pytest.mark.asyncio
+async def test_guest_without_snapshots_lists_none() -> None:
+    body = {
+        "data": [
+            {
+                "digest": "dec6f481af1174c510b8b498ca0a44c18b15020a",
+                "running": 1,
+                "name": "current",
+                "description": "You are here!",
+            }
+        ]
+    }
+    responses.add(responses.GET, f"{BASE}/nodes/pve/qemu/100/snapshot", json=body, status=200)
+    result = await _service().list_snapshots(100, "pve", "qemu", None)
+    assert result["snapshots"] == []
+    assert result["current_parent"] is None
+
+
+def _raising(exc: Exception) -> Any:
+    def handler(_method: str, _path: tuple[str, ...], _params: dict[str, Any]) -> Any:
+        raise exc
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_api_error_carries_the_proxmox_reason() -> None:
+    # proxmoxer's https backend puts the HTTP reason phrase, where Proxmox writes its message, in `content`.
+    reason = (
+        "hostname lookup 'nosuchnode' failed - failed to get address info for: nosuchnode: Name or service not known"
+    )
+    service, _, _ = service_for(_raising(ResourceException(500, "Internal Server Error", reason, errors=None)))
+    with pytest.raises(ToolError) as caught:
+        await service.get_node_status("nosuchnode", None)
+    assert str(caught.value) == f"default: Proxmox API 500 Internal Server Error: {reason}"
+
+
+@pytest.mark.asyncio
+async def test_api_error_reason_hides_a_token_header() -> None:
+    reason = "bad header PVEAPIToken=mcp@pve!mcp-readonly=secret-read-value"
+    service, _, _ = service_for(_raising(ResourceException(401, "Unauthorized", reason, errors=None)))
+    with pytest.raises(ToolError) as caught:
+        await service.list_nodes(None)
+    assert str(caught.value) == "default: Proxmox API 401 Unauthorized: bad header PVEAPIToken=***"
+
+
+@pytest.mark.asyncio
+async def test_api_error_leaves_out_parameter_errors_that_echo_the_request() -> None:
+    errors = {"type": "value 'ECHOED-ARGUMENT' does not have a value in the enumeration 'vm, storage, node, sdn'"}
+    exc = ResourceException(400, "Bad Request", "Parameter verification failed.", errors=errors)
+    service, _, _ = service_for(_raising(exc))
+    with pytest.raises(ToolError) as caught:
+        await service.list_nodes(None)
+    assert str(caught.value) == "default: Proxmox API 400 Bad Request: Parameter verification failed."
 
 
 def test_list_servers_hides_secrets() -> None:

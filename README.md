@@ -150,6 +150,7 @@ Templates: [deploy/pvepilot.env.example](deploy/pvepilot.env.example) and [.env.
 | `MCP_ALLOWED_HOSTS` | empty | Comma-separated `Host` values for `/mcp`. Set this and `MCP_ALLOWED_ORIGINS` together, or leave both empty. |
 | `MCP_ALLOWED_ORIGINS` | empty | Comma-separated `Origin` values. A rejected `Origin` is HTTP 403. |
 | `MCP_TRUST_PROXY` | `false` | When `true`, trust `X-Forwarded-For` from the connecting proxy. When `false`, that header is ignored. |
+| `MCP_PUBLIC_URL` | empty | Address clients use to reach the server, `http://` or `https://` plus host and optional port, no path. Goes into `/.well-known/oauth-protected-resource/mcp` and the `401` challenge. Empty means `http://<MCP_HOST>:<MCP_PORT>`, with `0.0.0.0` shown as `127.0.0.1`, which is wrong for a client on another machine. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warning`, `error`, or `critical`. Debug still does not log secrets. |
 
 Empty allow-lists on `127.0.0.1` keep the SDK default (`127.0.0.1`, `localhost`, `[::1]`). The Docker bind `0.0.0.0` does not arm that default. Set both lists if a browser or another host name will call the server:
@@ -456,11 +457,11 @@ Read tools are always registered. Each one takes an optional `server` argument. 
 | `list_nodes` | `GET /nodes` |
 | `get_node_status` | `GET /nodes/{node}/status` |
 | `get_cluster_status` | `GET /cluster/status` |
-| `list_resources` | `GET /cluster/resources`. Optional `type`: `vm`, `storage`, `node`, `sdn`. |
+| `list_resources` | `GET /cluster/resources`. Optional `type`: `vm`, `storage`, `node`, or `network`. `network` lists SDN zones and is filtered here, because Proxmox VE 9 rejects `type=network` and returns nothing for `type=sdn`. `sdn` means the same as `network`. |
 | `list_guests` | `type=vm`, then optional `kind` (`qemu` or `lxc`), `node`, and `status`. |
 | `get_guest_status` | `.../qemu/{vmid}/status/current` or `.../lxc/{vmid}/status/current` |
 | `get_guest_config` | `.../config` for that kind |
-| `list_snapshots` | `GET .../snapshot` |
+| `list_snapshots` | `GET .../snapshot`, without the `current` entry Proxmox adds for the live state. `current_parent` names the snapshot the live state descends from. |
 | `list_storage` | `type=storage`, optional `node` |
 | `list_tasks` | `GET /cluster/tasks`, then the first `limit` rows (default 50) here, not in Proxmox |
 

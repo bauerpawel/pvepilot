@@ -240,3 +240,30 @@ def test_allow_lists_must_be_paired() -> None:
     )
     assert settings.allowed_hosts == ("127.0.0.1:*", "localhost:*")
     assert settings.allowed_origins[0] == "http://127.0.0.1:*"
+
+
+def test_public_url_is_unset_by_default_and_loses_a_trailing_slash() -> None:
+    assert load_settings(single_env()).public_url is None
+    settings = load_settings(single_env(MCP_PUBLIC_URL="http://192.168.70.77:8000/"))
+    assert settings.public_url == "http://192.168.70.77:8000"
+    assert load_settings(single_env(MCP_PUBLIC_URL="https://mcp.example")).public_url == "https://mcp.example"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "192.168.70.77:8000",
+        "ftp://mcp.example",
+        "http://",
+        "http://mcp.example/mcp",
+        "http://mcp.example?x=1",
+        "http://mcp.example#top",
+        "http://user@mcp.example",
+        "http://mcp.example:99999",
+        "http://mcp example",
+    ],
+)
+def test_public_url_must_be_a_bare_http_origin(value: str) -> None:
+    with pytest.raises(ConfigError) as caught:
+        load_settings(single_env(MCP_PUBLIC_URL=value))
+    assert "MCP_PUBLIC_URL" in str(caught.value)

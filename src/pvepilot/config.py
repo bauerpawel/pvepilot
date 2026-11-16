@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 _SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _TOKEN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9.\-_]+$")
@@ -74,6 +75,7 @@ class Settings:
     log_level: str
     startup_check: bool
     trust_proxy: bool
+    public_url: str | None
 
     @property
     def server_argument_required(self) -> bool:
@@ -122,6 +124,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     rps = _parse_int(env, "PROXMOX_RPS", default=5, maximum=_LIMIT_MAX, problems=problems)
     startup_check = _parse_bool(env, "PROXMOX_STARTUP_CHECK", default=True, problems=problems)
     trust_proxy = _parse_bool(env, "MCP_TRUST_PROXY", default=False, problems=problems)
+    public_url = _parse_public_url(env, problems)
 
     host = _optional(env, "PROXMOX_HOST")
     servers_raw = _optional(env, "PROXMOX_SERVERS")
@@ -189,6 +192,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         log_level=log_level,
         startup_check=startup_check,
         trust_proxy=trust_proxy,
+        public_url=public_url,
     )
 
 
@@ -295,6 +299,31 @@ def _validate_ca_file(key: str, value: str, problems: list[str]) -> None:
     path = Path(value)
     if not path.is_file():
         problems.append(f"{key}: must be an existing regular file")
+
+
+def _parse_public_url(env: Mapping[str, str], problems: list[str]) -> str | None:
+    """Origin clients use to reach /mcp, for the protected-resource metadata. No path."""
+
+    raw = _optional(env, "MCP_PUBLIC_URL")
+    if raw is None:
+        return None
+    rule = (
+        "MCP_PUBLIC_URL: must be http:// or https:// with a host and an optional port, "
+        "for example http://192.168.1.20:8000, without a path, query, user, or space"
+    )
+    if any(char.isspace() or char in "?#@" for char in raw):
+        problems.append(rule)
+        return None
+    parts = urlsplit(raw)
+    try:
+        port = parts.port
+    except ValueError:
+        problems.append(rule)
+        return None
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.path not in {"", "/"} or port == 0:
+        problems.append(rule)
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def _parse_log_level(env: Mapping[str, str], problems: list[str]) -> str:

@@ -150,6 +150,7 @@ Szablony: [deploy/pvepilot.env.example](deploy/pvepilot.env.example) i [.env.exa
 | `MCP_ALLOWED_HOSTS` | puste | Lista `Host` rozdzielona przecinkami, dla `/mcp`. Ustaw razem z `MCP_ALLOWED_ORIGINS` albo zostaw obie puste. |
 | `MCP_ALLOWED_ORIGINS` | puste | Lista `Origin` rozdzielona przecinkami. Odrzucony `Origin` to HTTP 403. |
 | `MCP_TRUST_PROXY` | `false` | Przy `true` ufaj `X-Forwarded-For` od łączącego się proxy. Przy `false` ten nagłówek jest ignorowany. |
+| `MCP_PUBLIC_URL` | puste | Adres, pod którym klienci widzą serwer: `http://` albo `https://`, host i opcjonalny port, bez ścieżki. Trafia do `/.well-known/oauth-protected-resource/mcp` i do nagłówka odpowiedzi `401`. Puste oznacza `http://<MCP_HOST>:<MCP_PORT>`, gdzie `0.0.0.0` jest pokazywane jako `127.0.0.1`, co jest błędne dla klienta na innej maszynie. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warning`, `error` albo `critical`. Debug nadal nie loguje sekretów. |
 
 Puste listy przy `127.0.0.1` zostają przy domyślnej ochronie SDK (`127.0.0.1`, `localhost`, `[::1]`). Bind Dockera `0.0.0.0` tej ochrony nie włącza. Ustaw obie listy, gdy serwer woła przeglądarka albo inna nazwa hosta:
@@ -456,11 +457,11 @@ Narzędzia odczytu są rejestrowane zawsze. Każde bierze opcjonalny argument `s
 | `list_nodes` | `GET /nodes` |
 | `get_node_status` | `GET /nodes/{node}/status` |
 | `get_cluster_status` | `GET /cluster/status` |
-| `list_resources` | `GET /cluster/resources`. Opcjonalne `type`: `vm`, `storage`, `node`, `sdn`. |
+| `list_resources` | `GET /cluster/resources`. Opcjonalne `type`: `vm`, `storage`, `node` albo `network`. `network` zwraca strefy SDN i jest filtrowane tutaj, bo Proxmox VE 9 odrzuca `type=network`, a dla `type=sdn` nie zwraca nic. `sdn` znaczy to samo co `network`. |
 | `list_guests` | `type=vm`, potem opcjonalne `kind` (`qemu` albo `lxc`), `node` i `status`. |
 | `get_guest_status` | `.../qemu/{vmid}/status/current` albo `.../lxc/{vmid}/status/current` |
 | `get_guest_config` | `.../config` dla tego rodzaju |
-| `list_snapshots` | `GET .../snapshot` |
+| `list_snapshots` | `GET .../snapshot`, bez wpisu `current`, który Proxmox dodaje dla bieżącego stanu. `current_parent` podaje snapshot, od którego ten stan pochodzi. |
 | `list_storage` | `type=storage`, opcjonalny `node` |
 | `list_tasks` | `GET /cluster/tasks`, potem pierwsze `limit` wierszy (domyślnie 50) już tutaj, nie w Proxmoxie |
 

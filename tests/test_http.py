@@ -114,3 +114,20 @@ def test_public_url_replaces_wildcard_bind() -> None:
 
     settings = settings_from(MCP_HOST="0.0.0.0", MCP_PORT="8000")
     assert _resource_url(settings) == "http://127.0.0.1:8000/mcp"
+
+
+@pytest.mark.asyncio
+async def test_public_url_is_what_clients_are_sent_to_for_metadata() -> None:
+    settings = settings_from(MCP_HOST="0.0.0.0", MCP_PUBLIC_URL="http://192.168.70.77:8000")
+    app = create_server(settings, {}).streamable_http_app()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://192.168.70.77:8000") as client:
+        metadata = await client.get("/.well-known/oauth-protected-resource/mcp")
+        assert metadata.status_code == 200
+        assert metadata.json()["resource"] == "http://192.168.70.77:8000/mcp"
+        assert metadata.json()["authorization_servers"] == ["http://192.168.70.77:8000/"]
+
+        missing = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        assert missing.status_code == 401
+        challenge = missing.headers["www-authenticate"]
+        assert 'resource_metadata="http://192.168.70.77:8000/.well-known/oauth-protected-resource/mcp"' in challenge
