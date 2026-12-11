@@ -8,7 +8,7 @@ license = "MIT"
 dependencies = [
     "mcp>=2.3,<3",
     "proxmoxer>=2.3,<3",
-    "requests>=2.32",
+    "requests>=2.33",
 ]
 
 [project.scripts]
