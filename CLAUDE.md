@@ -62,4 +62,4 @@ Async tests run with `asyncio_mode = "auto"`. Two mocking styles are used:
 - `README.md` keeps the `<!-- mcp-name: io.github.bauerpawel/pvepilot -->` marker.
 - `README.md` and `README.pl.md` are parallel English and Polish docs. When tools, env vars, or install steps change, update both, and also `_INSTRUCTIONS` in `server.py` if the model-facing summary is affected.
 
-Pushing a `v*.*.*` tag publishes to PyPI, GHCR, and GitHub Releases. Do not create tags unless asked.
+Pushing a `v*.*.*` tag publishes to PyPI, GHCR, and GitHub Releases. Do not create tags unless asked. Once a tag exists, `docker-refresh.yml` rebuilds the newest one every week from that tag's tree (fresh Debian packages through `apt-get upgrade` in both Dockerfile stages, Python deps from its `uv.lock`) and re-pushes its `X.Y.Z`, `X.Y`, and `latest` GHCR tags. A Dockerfile change therefore reaches GHCR only with the next release.

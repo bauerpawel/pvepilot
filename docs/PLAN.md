@@ -338,7 +338,9 @@ server.json
 
 ## 10. Obraz Docker
 
-Baza: `debian:13-slim`. To oficjalny obraz Debiana 13, ten sam system co szablon LXC, z Pythonem 3.13 z apt (`python3`, `python3-venv`, `ca-certificates`). Obraz `python:3.13-slim-trixie` też stoi na Debianie 13, ale wnosi własny CPython obok pakietu dystrybucji. Wspólna baza z LXC jest ważniejsza.
+Baza: `debian:13-slim`. To oficjalny obraz Debiana 13, ten sam system co szablon LXC, z Pythonem 3.13 z apt (`python3`, `python3-venv`, `ca-certificates`). Obraz `python:3.13-slim-trixie` też stoi na Debianie 13, ale wnosi własny CPython obok pakietu dystrybucji. Wspólna baza z LXC jest ważniejsza. Na następne wydanie Debiana przechodzimy świadomie, razem z LXC, a nie przez pływający tag `stable-slim`.
+
+Tag `debian:13-slim` jest przebudowywany mniej więcej raz w miesiącu, więc oba etapy robią `apt-get upgrade` przed instalacją pakietów. Dzięki temu świeży build ma poprawki bezpieczeństwa opublikowane od tamtej pory.
 
 Szkic, który ma powstać w `deploy/Dockerfile`:
 
@@ -403,6 +405,8 @@ GitHub Actions, job na każdym pushu i pull requeście:
 3. `docker build` z `deploy/Dockerfile` i start kontenera z fałszywym tokenem oraz `PROXMOX_STARTUP_CHECK=false`, potem oczekiwanie na kod 200 z `/healthz`.
 
 Obraz CI używa tego samego `debian:13-slim`. Sekrety Proxmoxa nie występują w workflow.
+
+Osobny workflow `docker-refresh.yml` działa co tydzień (poniedziałek, cron) i na żądanie. Buduje obraz bez cache i z `pull`, sprawdza `/healthz` tak samo jak CI i zapisuje w podsumowaniu wersję Debiana i Pythona. Przed pierwszym tagiem buduje `main` i niczego nie publikuje. Po wydaniu przebudowuje najnowszy tag `vX.Y.Z` z drzewa tego tagu (zależności Pythona z jego `uv.lock`) i ponownie wysyła do GHCR `X.Y.Z`, `X.Y` i `latest` dla `linux/amd64` i `linux/arm64`. Starszych wydań nie przebudowuje.
 
 ## 14. Wersjonowanie, wydania i MCP Registry
 

@@ -57,7 +57,7 @@ Pomiń ten plik, gdy certyfikat węzła jest publicznie zaufany (ACME albo komer
 
 ### 2. Docker Compose
 
-Obraz to `debian:13-slim`, działa jako użytkownik `pvepilot` i wewnątrz kontenera słucha na `0.0.0.0`. Compose publikuje ten port na loopbacku hosta.
+Obraz to `debian:13-slim`, działa jako użytkownik `pvepilot` i wewnątrz kontenera słucha na `0.0.0.0`. Compose publikuje ten port na loopbacku hosta. Build uruchamia `apt-get upgrade`, więc obraz ma poprawki bezpieczeństwa Debiana dostępne w chwili budowania. `--build` korzysta z warstw z cache, więc żeby później pobrać nowsze pakiety, przebuduj obraz przez `docker compose -f deploy/docker-compose.yml build --pull --no-cache`.
 
 ```bash
 cp deploy/pvepilot.env.example deploy/pvepilot.env
@@ -497,4 +497,4 @@ uv run pytest
 
 `mcp dev` nadal może podłączyć się po stdio w czasie edycji, bo tak działa inspektor SDK. stdio nie jest transportem wdrożenia. CLI, obraz, unit systemd, helper LXC i `server.json` go nie wystawiają.
 
-[server.json](server.json) to `io.github.bauerpawel/pvepilot`. Nie ma wpisu `remotes`. Zwykły push nie publikuje obrazu, pakietu PyPI ani wpisu w rejestrze. Tag `vX.Y.Z` uruchamia workflow wydania.
+[server.json](server.json) to `io.github.bauerpawel/pvepilot`. Nie ma wpisu `remotes`. Zwykły push nie publikuje obrazu, pakietu PyPI ani wpisu w rejestrze. Tag `vX.Y.Z` uruchamia workflow wydania. Po pierwszym wydaniu workflow `Docker refresh` w każdy poniedziałek przebudowuje najnowszy tag bez cache, sprawdza `/healthz` i ponownie wysyła `X.Y.Z`, `X.Y` i `latest`. Pakiety Debiana są aktualne, a zależności Pythona zostają takie jak w wydaniu. Przed pierwszym tagiem buduje `main` i niczego nie wysyła.
