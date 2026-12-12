@@ -57,7 +57,7 @@ Skip that file when the node certificate is publicly trusted (ACME or a commerci
 
 ### 2. Docker Compose
 
-The image is `debian:13-slim`, runs as the user `pvepilot`, and listens on `0.0.0.0` inside the container. Compose publishes that port on the host loopback.
+The image is `debian:13-slim`, runs as the user `pvepilot`, and listens on `0.0.0.0` inside the container. Compose publishes that port on the host loopback. The build runs `apt-get upgrade`, so it carries the Debian security updates available when it runs. `--build` reuses cached layers, so to pick up newer packages later, rebuild with `docker compose -f deploy/docker-compose.yml build --pull --no-cache`.
 
 ```bash
 cp deploy/pvepilot.env.example deploy/pvepilot.env
@@ -497,4 +497,4 @@ uv run pytest
 
 `mcp dev` can still attach over stdio while you edit, because that is how the SDK inspector works. stdio is not a deployment transport. The CLI, the image, the systemd unit, the LXC helper, and `server.json` do not expose it.
 
-[server.json](server.json) is `io.github.bauerpawel/pvepilot`. It has no `remotes` entry. A normal push does not publish the image, the PyPI package, or the registry entry. A `vX.Y.Z` tag runs the release workflow.
+[server.json](server.json) is `io.github.bauerpawel/pvepilot`. It has no `remotes` entry. A normal push does not publish the image, the PyPI package, or the registry entry. A `vX.Y.Z` tag runs the release workflow. After the first release, the `Docker refresh` workflow rebuilds the newest tag every Monday without cache, checks `/healthz`, and pushes `X.Y.Z`, `X.Y`, and `latest` again. Debian packages are current, and Python dependencies stay as released. Before the first tag it builds `main` and pushes nothing.

@@ -37,6 +37,7 @@ def test_readme_and_image_carry_the_registry_name() -> None:
     assert "MCPGuestControl" in readme
     assert 'io.modelcontextprotocol.server.name="io.github.bauerpawel/pvepilot"' in dockerfile
     assert "debian:13-slim" in dockerfile
+    assert dockerfile.count("FROM debian:13-slim") == dockerfile.count("apt-get upgrade -y") == 2
     assert "USER pvepilot" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert "/opt/pvepilot/venv" in dockerfile
@@ -53,3 +54,18 @@ def test_release_workflow_publishes_on_tags_and_not_on_pull_requests() -> None:
     assert "uv publish" in workflow
     assert "linux/amd64,linux/arm64" in workflow
     assert "ghcr.io" in workflow
+
+
+def test_docker_refresh_rebuilds_weekly_and_pushes_only_a_release_tag() -> None:
+    workflow = (ROOT / ".github/workflows/docker-refresh.yml").read_text()
+    gate = "if: steps.release.outputs.push == 'true'"
+    assert "schedule:" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "pull_request:" not in workflow
+    assert "no-cache: true" in workflow
+    assert "context: ." in workflow
+    assert "linux/amd64,linux/arm64" in workflow
+    assert f"- uses: docker/login-action@v4\n        {gate}" in workflow
+    assert workflow.count("push: true") == 1
+    push_step = workflow.split("- name: Push the rebuilt release\n", 1)[1]
+    assert push_step.lstrip().startswith(gate)

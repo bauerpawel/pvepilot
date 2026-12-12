@@ -1,0 +1,120 @@
+name: Docker refresh
+
+# Rebuilds the image every week so Debian security updates reach it. The
+# Dockerfile runs apt-get upgrade on top of debian:13-slim, so a build
+# without cache picks up every update published since the base image.
+#
+# Before the first vX.Y.Z tag this builds main, checks /healthz and pushes
+# nothing. After that it rebuilds the newest release tag from that tag's
+# tree, so pyproject.toml and uv.lock stay as released, and pushes X.Y.Z,
+# X.Y and latest to GHCR again. Older releases are not rebuilt.
+#
+# GitHub turns off scheduled workflows after 60 days without repository
+# activity. Re-enable it on the Actions tab, or run it by hand.
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Newest release tag
+        id: release
+        run: |
+          tag="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [ -z "$tag" ]; then
+            echo "No vX.Y.Z tag yet: building ${GITHUB_REF_NAME} without pushing." >> "$GITHUB_STEP_SUMMARY"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git checkout --detach "$tag"
+          version="${tag#v}"
+          {
+            echo "push=true"
+            echo "version=$version"
+            echo "minor=${version%.*}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Rebuilding $tag." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-qemu-action@v4
+        if: steps.release.outputs.push == 'true'
+      - uses: docker/setup-buildx-action@v4
+
+      # context: . builds the checked-out tree (the release tag). Without it
+      # build-push-action would fetch the commit that triggered the run.
+      - name: Build from scratch
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          pull: true
+          no-cache: true
+          load: true
+          tags: pvepilot:refresh
+
+      - name: Wait for /healthz
+        run: |
+          docker run -d --name pvepilot \
+            -p 127.0.0.1:8000:8000 \
+            -e MCP_AUTH_TOKEN=ci-fake-token \
+            -e PROXMOX_HOST=127.0.0.1 \
+            -e PROXMOX_USER=mcp@pve \
+            -e PROXMOX_TOKEN_NAME=mcp-readonly \
+            -e PROXMOX_TOKEN_SECRET=ci-fake-secret \
+            -e PROXMOX_STARTUP_CHECK=false \
+            -e PROXMOX_VERIFY_SSL=false \
+            pvepilot:refresh
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8000/healthz; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs pvepilot
+          exit 1
+
+      - name: Debian and Python in the image
+        run: |
+          {
+            echo "Debian $(docker run --rm --entrypoint cat pvepilot:refresh /etc/debian_version)"
+            docker run --rm --entrypoint python3 pvepilot:refresh --version
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/login-action@v4
+        if: steps.release.outputs.push == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The amd64 layers normally come from the builder cache of the tested
+      # build above (unless debian:13-slim changed in between). arm64 is
+      # built here.
+      - name: Push the rebuilt release
+        if: steps.release.outputs.push == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/bauerpawel/pvepilot:${{ steps.release.outputs.version }}
+            ghcr.io/bauerpawel/pvepilot:${{ steps.release.outputs.minor }}
+            ghcr.io/bauerpawel/pvepilot:latest

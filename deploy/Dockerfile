@@ -1,6 +1,14 @@
+# Debian 13 is the newest Debian release. The debian:13-slim tag is rebuilt
+# about once a month, so each stage runs apt-get upgrade to pick up the
+# security updates published since. .github/workflows/docker-refresh.yml
+# rebuilds the newest release every week. Both stages upgrade so the venv
+# is built and run against the same python3 package.
 FROM debian:13-slim AS build
 
+ARG DEBIAN_FRONTEND=noninteractive
+
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
@@ -19,7 +27,10 @@ RUN uv sync --frozen --no-dev --no-editable \
 
 FROM debian:13-slim
 
+ARG DEBIAN_FRONTEND=noninteractive
+
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /var/lib/pvepilot --shell /usr/sbin/nologin pvepilot
