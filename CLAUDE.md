@@ -57,7 +57,7 @@ Async tests run with `asyncio_mode = "auto"`. Two mocking styles are used:
 
 `tests/test_packaging.py` and the release workflow enforce these:
 
-- The version (`0.1.0`) appears in `pyproject.toml`, `src/pvepilot/__init__.py`, `server.json` (OCI identifier tag and PyPI version), `deploy/docker-compose.yml`, and `tests/test_packaging.py`. Change all of them together. The release workflow fails if the `vX.Y.Z` tag differs from the `pyproject.toml` version.
+- The version (`1.0.0`) appears in `pyproject.toml`, `src/pvepilot/__init__.py`, `server.json` (OCI identifier tag and PyPI version), `deploy/docker-compose.yml`, and `tests/test_packaging.py`. Change all of them together. The release workflow fails if the `vX.Y.Z` tag differs from the `pyproject.toml` version.
 - `.env.example` must be byte-identical to `deploy/pvepilot.env.example`.
 - `README.md` keeps the `<!-- mcp-name: io.github.bauerpawel/pvepilot -->` marker.
 - `README.md` and `README.pl.md` are parallel English and Polish docs. When tools, env vars, or install steps change, update both, and also `_INSTRUCTIONS` in `server.py` if the model-facing summary is affected.

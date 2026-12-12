@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_server_json_is_streamable_http_and_named_for_the_registry() -> None:
     document = json.loads((ROOT / "server.json").read_text())
     assert document["name"] == "io.github.bauerpawel/pvepilot"
-    assert document["version"] == "0.1.0"
+    assert document["version"] == "1.0.0"
     assert len(document["description"]) <= 100
     assert "remotes" not in document
     transports = [package["transport"]["type"] for package in document["packages"]]
@@ -18,11 +18,11 @@ def test_server_json_is_streamable_http_and_named_for_the_registry() -> None:
     oci = document["packages"][0]
     pypi = document["packages"][1]
     assert oci["registryType"] == "oci"
-    assert oci["identifier"] == "ghcr.io/bauerpawel/pvepilot:0.1.0"
+    assert oci["identifier"] == "ghcr.io/bauerpawel/pvepilot:1.0.0"
     assert "version" not in oci
     assert pypi["registryType"] == "pypi"
     assert pypi["identifier"] == "pvepilot"
-    assert pypi["version"] == "0.1.0"
+    assert pypi["version"] == "1.0.0"
     assert pypi["runtimeHint"] == "uvx"
 
 
