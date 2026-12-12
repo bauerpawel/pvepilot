@@ -3,7 +3,7 @@
 # MCP_HOST=127.0.0.1 in pvepilot.env or the published port will not connect.
 services:
   pvepilot:
-    image: ghcr.io/bauerpawel/pvepilot:0.1.0
+    image: ghcr.io/bauerpawel/pvepilot:1.0.0
     build:
       context: ..
       dockerfile: deploy/Dockerfile

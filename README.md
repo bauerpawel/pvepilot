@@ -1,6 +1,6 @@
 # pvepilot
 
-[Polski](README.pl.md)
+[Polski](https://github.com/bauerpawel/pvepilot/blob/main/README.pl.md) · [GitHub](https://github.com/bauerpawel/pvepilot)
 
 MCP server for Proxmox VE. Independent API client, not affiliated with Proxmox Server Solutions GmbH.
 
@@ -19,6 +19,13 @@ Proxmox VE 8 is out of scope. The process speaks HTTP. Put TLS on a reverse prox
 - Compose publishes `127.0.0.1:8000` only. Do not publish `0.0.0.0:8000` unless a proxy or firewall is in front of it.
 
 ## Install
+
+Steps 2 to 4 use files from the repository:
+
+```bash
+git clone https://github.com/bauerpawel/pvepilot.git
+cd pvepilot
+```
 
 ### 1. Proxmox API token and role
 
@@ -93,11 +100,11 @@ ENV_FILE=/root/pvepilot.env bash deploy/ct/pvepilot.sh
 
 Without `ENV_FILE`, the example is left at `/etc/pvepilot.env` and the service is not started. Edit it inside the container, then `systemctl start pvepilot`.
 
-`update` inside that container replaces the virtualenv from a GitHub release and leaves `/etc/pvepilot.env` alone. Before the first release exists, it falls back to the default-branch archive.
+`update` inside that container replaces the virtualenv from a [GitHub release](https://github.com/bauerpawel/pvepilot/releases) and leaves `/etc/pvepilot.env` alone. Before the first release exists, it falls back to the default-branch archive.
 
 ### 4. Manual install on Debian 13
 
-Inside a Debian 13 container or VM, as root, from a checkout or a source archive:
+Inside a Debian 13 container or VM, as root, from a checkout or a source archive from [Releases](https://github.com/bauerpawel/pvepilot/releases):
 
 ```bash
 bash deploy/install-lxc.sh
@@ -137,7 +144,7 @@ Logs name the server, host, port, user, token id, and TLS mode. They do not incl
 
 Secrets come only from the environment. An empty value and a missing value are the same error. Startup errors name the variable and the rule, not the secret.
 
-Templates: [deploy/pvepilot.env.example](deploy/pvepilot.env.example) and [.env.example](.env.example). They are the same text. Do not prefix lines with `export` if systemd will read the file.
+Templates: [deploy/pvepilot.env.example](https://github.com/bauerpawel/pvepilot/blob/main/deploy/pvepilot.env.example) and [.env.example](https://github.com/bauerpawel/pvepilot/blob/main/.env.example). They are the same text. Do not prefix lines with `export` if systemd will read the file.
 
 ### MCP endpoint
 
@@ -497,4 +504,4 @@ uv run pytest
 
 `mcp dev` can still attach over stdio while you edit, because that is how the SDK inspector works. stdio is not a deployment transport. The CLI, the image, the systemd unit, the LXC helper, and `server.json` do not expose it.
 
-[server.json](server.json) is `io.github.bauerpawel/pvepilot`. It has no `remotes` entry. A normal push does not publish the image, the PyPI package, or the registry entry. A `vX.Y.Z` tag runs the release workflow. After the first release, the `Docker refresh` workflow rebuilds the newest tag every Monday without cache, checks `/healthz`, and pushes `X.Y.Z`, `X.Y`, and `latest` again. Debian packages are current, and Python dependencies stay as released. Before the first tag it builds `main` and pushes nothing.
+[server.json](https://github.com/bauerpawel/pvepilot/blob/main/server.json) is `io.github.bauerpawel/pvepilot`. It has no `remotes` entry. A normal push does not publish the image, the PyPI package, or the registry entry. A `vX.Y.Z` tag runs the release workflow. After the first release, the `Docker refresh` workflow rebuilds the newest tag every Monday without cache, checks `/healthz`, and pushes `X.Y.Z`, `X.Y`, and `latest` again. Debian packages are current, and Python dependencies stay as released. Before the first tag it builds `main` and pushes nothing.

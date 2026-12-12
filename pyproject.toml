@@ -1,6 +1,6 @@
 [project]
 name = "pvepilot"
-version = "0.1.0"
+version = "1.0.0"
 description = "MCP server for Proxmox VE"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -13,6 +13,12 @@ dependencies = [
 
 [project.scripts]
 pvepilot = "pvepilot.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/bauerpawel/pvepilot"
+Repository = "https://github.com/bauerpawel/pvepilot"
+Issues = "https://github.com/bauerpawel/pvepilot/issues"
+Changelog = "https://github.com/bauerpawel/pvepilot/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [

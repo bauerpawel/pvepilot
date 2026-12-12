@@ -3,7 +3,7 @@
   "name": "io.github.bauerpawel/pvepilot",
   "title": "pvepilot",
   "description": "MCP server for Proxmox VE. Independent client, not affiliated with Proxmox.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "websiteUrl": "https://github.com/bauerpawel/pvepilot",
   "repository": {
     "url": "https://github.com/bauerpawel/pvepilot",
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/bauerpawel/pvepilot:0.1.0",
+      "identifier": "ghcr.io/bauerpawel/pvepilot:1.0.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "streamable-http",
@@ -61,7 +61,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "pvepilot",
-      "version": "0.1.0",
+      "version": "1.0.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "streamable-http",

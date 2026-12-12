@@ -1,6 +1,6 @@
 # pvepilot
 
-[English](README.md)
+[English](https://github.com/bauerpawel/pvepilot/blob/main/README.md) · [GitHub](https://github.com/bauerpawel/pvepilot)
 
 Serwer MCP dla Proxmox VE. Niezależny klient API, bez powiązania z Proxmox Server Solutions GmbH.
 
@@ -19,6 +19,13 @@ Proxmox VE 8 jest poza zakresem. Proces mówi po HTTP. TLS kończy reverse proxy
 - Compose publikuje tylko `127.0.0.1:8000`. Nie publikuj `0.0.0.0:8000`, jeśli z przodu nie ma proxy albo zapory.
 
 ## Instalacja
+
+Kroki 2–4 korzystają z plików repozytorium:
+
+```bash
+git clone https://github.com/bauerpawel/pvepilot.git
+cd pvepilot
+```
 
 ### 1. Token i rola API Proxmoxa
 
@@ -93,11 +100,11 @@ ENV_FILE=/root/pvepilot.env bash deploy/ct/pvepilot.sh
 
 Bez `ENV_FILE` zostaje przykład w `/etc/pvepilot.env` i usługa nie startuje. Edytuj go w kontenerze, potem `systemctl start pvepilot`.
 
-`update` w tym kontenerze podmienia virtualenv z wydania GitHub i zostawia `/etc/pvepilot.env`. Zanim powstanie pierwsze wydanie, wraca do archiwum gałęzi domyślnej.
+`update` w tym kontenerze podmienia virtualenv z [wydania GitHub](https://github.com/bauerpawel/pvepilot/releases) i zostawia `/etc/pvepilot.env`. Zanim powstanie pierwsze wydanie, wraca do archiwum gałęzi domyślnej.
 
 ### 4. Ręczna instalacja na Debianie 13
 
-W kontenerze albo maszynie wirtualnej Debian 13, jako root, z kopii źródeł albo archiwum:
+W kontenerze albo maszynie wirtualnej Debian 13, jako root, z kopii źródeł albo archiwum z [Releases](https://github.com/bauerpawel/pvepilot/releases):
 
 ```bash
 bash deploy/install-lxc.sh
@@ -137,7 +144,7 @@ Log podaje nazwę serwera, host, port, użytkownika, identyfikator tokenu i tryb
 
 Sekrety wchodzą tylko przez środowisko. Pusta wartość i brak zmiennej to ten sam błąd. Błąd startu podaje nazwę zmiennej i regułę, nie sekret.
 
-Szablony: [deploy/pvepilot.env.example](deploy/pvepilot.env.example) i [.env.example](.env.example). To ten sam tekst. Nie poprzedzaj linii słowem `export`, jeśli plik czyta systemd.
+Szablony: [deploy/pvepilot.env.example](https://github.com/bauerpawel/pvepilot/blob/main/deploy/pvepilot.env.example) i [.env.example](https://github.com/bauerpawel/pvepilot/blob/main/.env.example). To ten sam tekst. Nie poprzedzaj linii słowem `export`, jeśli plik czyta systemd.
 
 ### Endpoint MCP
 
@@ -497,4 +504,4 @@ uv run pytest
 
 `mcp dev` nadal może podłączyć się po stdio w czasie edycji, bo tak działa inspektor SDK. stdio nie jest transportem wdrożenia. CLI, obraz, unit systemd, helper LXC i `server.json` go nie wystawiają.
 
-[server.json](server.json) to `io.github.bauerpawel/pvepilot`. Nie ma wpisu `remotes`. Zwykły push nie publikuje obrazu, pakietu PyPI ani wpisu w rejestrze. Tag `vX.Y.Z` uruchamia workflow wydania. Po pierwszym wydaniu workflow `Docker refresh` w każdy poniedziałek przebudowuje najnowszy tag bez cache, sprawdza `/healthz` i ponownie wysyła `X.Y.Z`, `X.Y` i `latest`. Pakiety Debiana są aktualne, a zależności Pythona zostają takie jak w wydaniu. Przed pierwszym tagiem buduje `main` i niczego nie wysyła.
+[server.json](https://github.com/bauerpawel/pvepilot/blob/main/server.json) to `io.github.bauerpawel/pvepilot`. Nie ma wpisu `remotes`. Zwykły push nie publikuje obrazu, pakietu PyPI ani wpisu w rejestrze. Tag `vX.Y.Z` uruchamia workflow wydania. Po pierwszym wydaniu workflow `Docker refresh` w każdy poniedziałek przebudowuje najnowszy tag bez cache, sprawdza `/healthz` i ponownie wysyła `X.Y.Z`, `X.Y` i `latest`. Pakiety Debiana są aktualne, a zależności Pythona zostają takie jak w wydaniu. Przed pierwszym tagiem buduje `main` i niczego nie wysyła.
