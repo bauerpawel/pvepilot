@@ -1,9 +1,21 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+REPO = "https://github.com/bauerpawel/pvepilot"
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.pl.md"])
+def test_readme_links_are_absolute_because_pypi_renders_readme(name: str) -> None:
+    readme = (ROOT / name).read_text(encoding="utf-8")
+    assert f"[GitHub]({REPO})" in readme
+    assert f"git clone {REPO}.git" in readme
+    assert re.findall(r"\]\((?!https?://|#)[^)]*\)", readme) == []
 
 
 def test_server_json_is_streamable_http_and_named_for_the_registry() -> None:
