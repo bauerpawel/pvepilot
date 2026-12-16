@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,15 @@ def test_readme_links_are_absolute_because_pypi_renders_readme(name: str) -> Non
     assert f"[GitHub]({REPO})" in readme
     assert f"git clone {REPO}.git" in readme
     assert re.findall(r"\]\((?!https?://|#)[^)]*\)", readme) == []
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.pl.md", "deploy/docker-compose.yml"])
+def test_image_references_carry_the_project_version(name: str) -> None:
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    text = (ROOT / name).read_text(encoding="utf-8")
+    tags = re.findall(r"ghcr\.io/bauerpawel/pvepilot:([\w.-]+)", text)
+    assert tags
+    assert set(tags) == {version}
 
 
 def test_server_json_is_streamable_http_and_named_for_the_registry() -> None:

@@ -57,7 +57,7 @@ Async tests run with `asyncio_mode = "auto"`. Two mocking styles are used:
 
 `tests/test_packaging.py` and the release workflow enforce these:
 
-- The version (`1.0.0`) appears in `pyproject.toml`, `src/pvepilot/__init__.py`, `server.json` (OCI identifier tag and PyPI version), `deploy/docker-compose.yml`, and `tests/test_packaging.py`. Change all of them together. The release workflow fails if the `vX.Y.Z` tag differs from the `pyproject.toml` version.
+- The version (`1.0.0`) appears in `pyproject.toml`, `src/pvepilot/__init__.py`, `server.json` (OCI identifier tag and PyPI version), `deploy/docker-compose.yml`, the `ghcr.io/bauerpawel/pvepilot:` image tags in both READMEs, and `tests/test_packaging.py`. Change all of them together. `test_image_references_carry_the_project_version` compares the image tags in the READMEs and the Compose file to `pyproject.toml`. The release workflow fails if the `vX.Y.Z` tag differs from the `pyproject.toml` version.
 - `.env.example` must be byte-identical to `deploy/pvepilot.env.example`.
 - `README.md` keeps the `<!-- mcp-name: io.github.bauerpawel/pvepilot -->` marker.
 - `README.md` is the PyPI description, so links in both READMEs are absolute (`https://github.com/bauerpawel/pvepilot/...`), never relative to the repo.

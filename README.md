@@ -20,7 +20,7 @@ Proxmox VE 8 is out of scope. The process speaks HTTP. Put TLS on a reverse prox
 
 ## Install
 
-Steps 2 to 4 use files from the repository:
+Steps 2 to 4 use files from the repository (`docker run` in step 2 does not):
 
 ```bash
 git clone https://github.com/bauerpawel/pvepilot.git
@@ -62,25 +62,53 @@ scp root@pve.example:/etc/pve/pve-root-ca.pem ./pve-root-ca.pem
 
 Skip that file when the node certificate is publicly trusted (ACME or a commercial CA).
 
-### 2. Docker Compose
+### 2. Docker
 
-The image is `debian:13-slim`, runs as the user `pvepilot`, and listens on `0.0.0.0` inside the container. Compose publishes that port on the host loopback. The build runs `apt-get upgrade`, so it carries the Debian security updates available when it runs. `--build` reuses cached layers, so to pick up newer packages later, rebuild with `docker compose -f deploy/docker-compose.yml build --pull --no-cache`.
+Each release publishes the image `ghcr.io/bauerpawel/pvepilot` on GitHub Container Registry for `linux/amd64` and `linux/arm64`, tagged `X.Y.Z`, `X.Y`, and `latest`. Pulling it needs no login. The image is `debian:13-slim`, runs as the user `pvepilot`, and listens on `0.0.0.0` inside the container. Every Monday the newest release is rebuilt with current Debian packages and pushed under the same tags. Pulling the same tag again brings the Debian security updates and leaves pvepilot itself unchanged.
+
+**Compose with the published image.** `deploy/docker-compose.yml` names `ghcr.io/bauerpawel/pvepilot:1.0.0`, so Compose pulls it and builds nothing:
 
 ```bash
 cp deploy/pvepilot.env.example deploy/pvepilot.env
 # edit deploy/pvepilot.env — set MCP_AUTH_TOKEN and the Proxmox token
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Run the same `pull` and `up -d` again to pick up the weekly rebuild. The Compose file pins the version, so a newer pvepilot comes with `git pull`.
+
+**`docker run` without a checkout.** You need an env file, made from [deploy/pvepilot.env.example](https://github.com/bauerpawel/pvepilot/blob/main/deploy/pvepilot.env.example), and a `ca` directory next to it. The flags match the Compose file:
+
+```bash
+mkdir -p ca
+docker run -d --name pvepilot --restart unless-stopped \
+  --env-file pvepilot.env \
+  -p 127.0.0.1:8000:8000 \
+  -v "$PWD/ca:/etc/pvepilot/ca:ro" \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  ghcr.io/bauerpawel/pvepilot:1.0.0
+```
+
+To update, run `docker pull ghcr.io/bauerpawel/pvepilot:1.0.0`, remove the container with `docker rm -f pvepilot`, and run the same command again.
+
+**Build from source.** The build runs `apt-get upgrade`, so it carries the Debian security updates available when it runs:
+
+```bash
 docker compose -f deploy/docker-compose.yml up --build -d
 ```
 
+`--build` reuses cached layers, so to pick up newer packages later, rebuild with `docker compose -f deploy/docker-compose.yml build --pull --no-cache`. The local build takes the same tag as the published image, so a later `docker compose pull` replaces it with the published one.
+
 Do not set `MCP_HOST=127.0.0.1` in `pvepilot.env`. That binds only inside the container, and the published port stops working. The image already sets `MCP_HOST=0.0.0.0`.
 
-The Compose file mounts `deploy/ca` read-only at `/etc/pvepilot/ca`, drops all capabilities, sets `no-new-privileges`, and uses a tmpfs for `/tmp`. For the cluster CA:
+Both Compose and the `docker run` command above publish the port on the host loopback only, mount the CA directory read-only at `/etc/pvepilot/ca`, keep the root filesystem read-only, drop all capabilities, set `no-new-privileges`, and use a tmpfs for `/tmp`. For the cluster CA with Compose:
 
 ```bash
 cp pve-root-ca.pem deploy/ca/pve-root-ca.pem
 ```
 
-and set `PROXMOX_CA_FILE=/etc/pvepilot/ca/pve-root-ca.pem`.
+With `docker run`, copy the file to `ca/` instead. In both cases set `PROXMOX_CA_FILE=/etc/pvepilot/ca/pve-root-ca.pem`.
 
 ### 3. LXC helper
 
