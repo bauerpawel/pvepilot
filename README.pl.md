@@ -20,7 +20,7 @@ Proxmox VE 8 jest poza zakresem. Proces mówi po HTTP. TLS kończy reverse proxy
 
 ## Instalacja
 
-Kroki 2–4 korzystają z plików repozytorium:
+Kroki 2–4 korzystają z plików repozytorium (poza `docker run` w kroku 2):
 
 ```bash
 git clone https://github.com/bauerpawel/pvepilot.git
@@ -62,25 +62,53 @@ scp root@pve.example:/etc/pve/pve-root-ca.pem ./pve-root-ca.pem
 
 Pomiń ten plik, gdy certyfikat węzła jest publicznie zaufany (ACME albo komercyjne CA).
 
-### 2. Docker Compose
+### 2. Docker
 
-Obraz to `debian:13-slim`, działa jako użytkownik `pvepilot` i wewnątrz kontenera słucha na `0.0.0.0`. Compose publikuje ten port na loopbacku hosta. Build uruchamia `apt-get upgrade`, więc obraz ma poprawki bezpieczeństwa Debiana dostępne w chwili budowania. `--build` korzysta z warstw z cache, więc żeby później pobrać nowsze pakiety, przebuduj obraz przez `docker compose -f deploy/docker-compose.yml build --pull --no-cache`.
+Każde wydanie publikuje obraz `ghcr.io/bauerpawel/pvepilot` w GitHub Container Registry dla `linux/amd64` i `linux/arm64`, z tagami `X.Y.Z`, `X.Y` i `latest`. Pobranie nie wymaga logowania. Obraz to `debian:13-slim`, działa jako użytkownik `pvepilot` i wewnątrz kontenera słucha na `0.0.0.0`. W każdy poniedziałek najnowsze wydanie jest przebudowywane z aktualnymi pakietami Debiana i wysyłane pod tymi samymi tagami. Ponowne pobranie tego samego tagu daje poprawki bezpieczeństwa Debiana, a sam pvepilot się nie zmienia.
+
+**Compose z gotowym obrazem.** `deploy/docker-compose.yml` wskazuje `ghcr.io/bauerpawel/pvepilot:1.0.0`, więc Compose pobiera obraz i niczego nie buduje:
 
 ```bash
 cp deploy/pvepilot.env.example deploy/pvepilot.env
 # edytuj deploy/pvepilot.env — ustaw MCP_AUTH_TOKEN i token Proxmoxa
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Żeby pobrać cotygodniową przebudowę, uruchom ponownie te same `pull` i `up -d`. Plik Compose przypina wersję, więc nowszy pvepilot przychodzi z `git pull`.
+
+**`docker run` bez kopii repozytorium.** Potrzebny jest plik env, zrobiony na podstawie [deploy/pvepilot.env.example](https://github.com/bauerpawel/pvepilot/blob/main/deploy/pvepilot.env.example), i katalog `ca` obok niego. Flagi odpowiadają plikowi Compose:
+
+```bash
+mkdir -p ca
+docker run -d --name pvepilot --restart unless-stopped \
+  --env-file pvepilot.env \
+  -p 127.0.0.1:8000:8000 \
+  -v "$PWD/ca:/etc/pvepilot/ca:ro" \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  ghcr.io/bauerpawel/pvepilot:1.0.0
+```
+
+Żeby zaktualizować, wykonaj `docker pull ghcr.io/bauerpawel/pvepilot:1.0.0`, usuń kontener przez `docker rm -f pvepilot` i uruchom to samo polecenie jeszcze raz.
+
+**Budowanie ze źródeł.** Build uruchamia `apt-get upgrade`, więc obraz ma poprawki bezpieczeństwa Debiana dostępne w chwili budowania:
+
+```bash
 docker compose -f deploy/docker-compose.yml up --build -d
 ```
 
+`--build` korzysta z warstw z cache, więc żeby później pobrać nowsze pakiety, przebuduj obraz przez `docker compose -f deploy/docker-compose.yml build --pull --no-cache`. Lokalny build dostaje ten sam tag co opublikowany obraz, więc późniejsze `docker compose pull` zastąpi go opublikowanym.
+
 Nie ustawiaj `MCP_HOST=127.0.0.1` w `pvepilot.env`. To zwiąże proces tylko z loopbackiem kontenera i opublikowany port przestanie działać. Obraz sam ustawia `MCP_HOST=0.0.0.0`.
 
-Plik Compose montuje `deploy/ca` tylko do odczytu w `/etc/pvepilot/ca`, zdejmuje wszystkie capabilities, ustawia `no-new-privileges` i daje tmpfs na `/tmp`. Dla CA klastra:
+Zarówno Compose, jak i powyższe polecenie `docker run` publikują port tylko na loopbacku hosta, montują katalog CA tylko do odczytu w `/etc/pvepilot/ca`, ustawiają główny system plików tylko do odczytu, zdejmują wszystkie capabilities, ustawiają `no-new-privileges` i dają tmpfs na `/tmp`. Dla CA klastra przy Compose:
 
 ```bash
 cp pve-root-ca.pem deploy/ca/pve-root-ca.pem
 ```
 
-i ustaw `PROXMOX_CA_FILE=/etc/pvepilot/ca/pve-root-ca.pem`.
+Przy `docker run` skopiuj plik do `ca/`. W obu przypadkach ustaw `PROXMOX_CA_FILE=/etc/pvepilot/ca/pve-root-ca.pem`.
 
 ### 3. Helper LXC
 
